@@ -1,0 +1,49 @@
+{
+  "name": "taj-health-desktop",
+  "productName": "Taj Health",
+  "version": "1.0.0",
+  "description": "نظام تاج الصحة - برنامج جهاز المحل",
+  "author": "Taj Health",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64",
+    "dist:linux-host": "electron-builder --win --x64 -c.win.signAndEditExecutable=false"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "om.tajhealth.desktop",
+    "productName": "Taj Health",
+    "copyright": "Taj Health - Ibri",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "build/icon.png", "build/icon.ico"],
+    "extraResources": [{ "from": "../web", "to": "web", "filter": ["**/*"] }],
+    "asar": true,
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "TajHealth-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "تاج الصحة",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "portable": { "artifactName": "TajHealth-Portable-${version}.${ext}" }
+  }
+}
