@@ -26,15 +26,19 @@
         <div class="drawer-bg" :class="{open: drawer}" @click="drawer=false"></div>
         <aside class="side" :class="{open: drawer}" @click="onNav">
           <div class="brand"><img :src="T.cfg.value.logo" alt=""><div><div class="t">{{ g.orgName }}</div><div class="muted tiny">{{ g.orgSubtitle }}</div></div></div>
-          <div v-if="ws" class="wsname" @click="switchWs" :title="wsCount > 1 ? 'تبديل الواجهة' : ''"><span>{{ ws.icon }}</span><span class="grow">{{ ws.name }}</span><span v-if="wsCount > 1" class="tiny">⇄</span></div>
+          <div v-if="myWs.length > 1" class="ws-switch-side">
+            <a v-for="w in myWs" :key="w.key" :href="'#/ws/' + w.key" :class="{active: ws && ws.key === w.key}" :style="{'--c': w.color}" :title="w.name"><span>{{ w.icon }}</span><span class="nm">{{ w.name }}</span></a>
+          </div>
+          <div v-else-if="ws" class="wsname"><span>{{ ws.icon }}</span><span class="grow">{{ ws.name }}</span></div>
           <nav class="nav">
             <template v-if="ws">
               <a :href="'#/ws/' + ws.key" :class="{active: route.parts.length===2}"><span class="ic">🏠</span>الرئيسية</a>
               <a v-for="it in items" :key="it.key" :href="it.href" :class="{active: it.active}"><span class="ic">{{ it.icon }}</span><span class="grow">{{ it.name }}</span></a>
             </template>
             <div class="sep"></div>
+            <a href="#/chat" :class="{active: route.path==='/chat'}"><span class="ic">💬</span><span class="grow">الدردشة</span><span v-if="unread" class="badge bad">{{ unread }}</span></a>
             <a href="#/me" :class="{active: route.path==='/me'}"><span class="ic">🙋</span>صفحتي وساعاتي</a>
-            <a v-if="wsCount > 1" href="#/pick" :class="{active: route.path==='/pick'}"><span class="ic">🧭</span>كل الواجهات</a>
+            <a v-if="myWs.length > 1" href="#/pick" :class="{active: route.path==='/pick'}"><span class="ic">🧭</span>كل الواجهات</a>
             <a href="#/account" :class="{active: route.path==='/account'}"><span class="ic">👤</span>حسابي</a>
           </nav>
           <div class="foot">
@@ -49,36 +53,56 @@
         <div class="main">
           <header class="topbar">
             <button class="btn ghost icon menu-btn" @click="drawer=!drawer" aria-label="القائمة">☰</button>
-            <h1>{{ title }}</h1>
+            <a v-if="back" class="btn ghost icon back-btn" :href="back" aria-label="رجوع">→</a>
+            <div class="crumbs">
+              <button v-if="ws" type="button" class="crumb-ws" :class="{switchable: myWs.length > 1}" @click="wsMenu = myWs.length > 1 ? !wsMenu : false">
+                <span>{{ ws.icon }}</span><span class="nm">{{ ws.name }}</span><span v-if="myWs.length > 1" class="caret">▾</span>
+              </button>
+              <h1 v-else>{{ title }}</h1>
+              <template v-if="ws && pageName"><span class="crumb-sep">›</span><span class="crumb-page">{{ pageName }}</span></template>
+              <div v-if="wsMenu" class="ws-menu" @click="wsMenu=false">
+                <a v-for="w in myWs" :key="w.key" :href="'#/ws/' + w.key" :class="{active: ws && ws.key === w.key}"><span class="ic" :style="{background: w.color}">{{ w.icon }}</span><span class="grow"><b>{{ w.name }}</b><br><span class="muted tiny">{{ w.desc }}</span></span></a>
+                <a href="#/me"><span class="ic" style="background:#0e7490">🙋</span><span class="grow"><b>صفحتي وساعاتي</b></span></a>
+              </div>
+            </div>
             <span class="right row nowrap">
               <span class="muted small hide-sm" v-if="T.device.mode==='shared'">{{ clock.time }}</span>
-              <SyncPill></SyncPill>
-              <button v-if="T.device.mode==='shared'" class="btn sm" @click="T.auth.logout()" title="إنهاء الجلسة ليدخل موظف آخر">🔄 تبديل المستخدم</button>
+              <button type="button" class="btn ghost icon chat-btn" title="الدردشة" @click="openChat"><span>💬</span><span v-if="unread" class="badge bad">{{ unread }}</span></button>
+              <SyncPill class="hide-sm"></SyncPill>
+              <button v-if="T.device.mode==='shared'" class="btn sm" @click="T.auth.logout()" title="إنهاء الجلسة ليدخل موظف آخر">🔄 <span class="hide-sm">تبديل المستخدم</span></button>
             </span>
           </header>
+          <div v-if="wsMenu" class="menu-bg" @click="wsMenu=false"></div>
           <main class="content">
             <component :is="view.c" v-bind="view.props" :key="route.path + '?' + JSON.stringify(route.query)"></component>
           </main>
         </div>
         <nav class="bottom-nav" v-if="ws">
-          <a :href="'#/ws/' + ws.key" :class="{active: route.parts.length===2}"><span class="ic">🏠</span>الرئيسية</a>
-          <a v-for="it in items.slice(0, 3)" :key="it.key" :href="it.href" :class="{active: it.active}"><span class="ic">{{ it.icon }}</span>{{ it.short }}</a>
-          <a href="#/me" :class="{active: route.path==='/me'}"><span class="ic">🙋</span>صفحتي</a>
+          <a :href="'#/ws/' + ws.key" :class="{active: route.parts.length===2}"><span class="ic">🏠</span><span class="lb">الرئيسية</span></a>
+          <a v-for="it in navItems" :key="it.key" :href="it.href" :class="{active: it.active}" :title="it.name"><span class="ic">{{ it.icon }}</span><span class="lb">{{ it.short }}</span></a>
+          <a href="#/chat" :class="{active: route.path==='/chat'}"><span class="ic">💬<span v-if="unread" class="dot-badge">{{ unread }}</span></span><span class="lb">الدردشة</span></a>
+          <a href="javascript:void 0" @click.prevent="drawer=true"><span class="ic">☰</span><span class="lb">المزيد</span></a>
         </nav>
         <nav class="bottom-nav" v-else>
           <a href="#/me" :class="{active: route.path==='/me'}"><span class="ic">🙋</span>صفحتي</a>
-          <a v-if="wsCount" href="#/pick"><span class="ic">🧭</span>الواجهات</a>
+          <a href="#/chat" :class="{active: route.path==='/chat'}"><span class="ic">💬<span v-if="unread" class="dot-badge">{{ unread }}</span></span>الدردشة</a>
+          <a v-if="myWs.length" href="#/pick" :class="{active: route.path==='/pick'}"><span class="ic">🧭</span>الواجهات</a>
           <a href="#/account" :class="{active: route.path==='/account'}"><span class="ic">👤</span>حسابي</a>
         </nav>
+        <ChatDrawer v-if="chatOpen" @close="chatOpen=false"></ChatDrawer>
         <LockOverlay v-if="T.session.locked"></LockOverlay>
       </div>`,
     setup() {
       const drawer = ref(false);
+      const wsMenu = ref(false);
+      const chatOpen = ref(false);
       const g = computed(() => T.cfg.value.general);
       const user = computed(() => T.session.user || {});
       const ws = computed(() => (route.parts[0] === 'ws' ? T.ws(route.parts[1]) : null));
-      const wsCount = computed(() => T.cfg.value.workspaces.filter((w) => T.auth.hasWs(w.key)).length);
+      const myWs = computed(() => T.cfg.value.workspaces.filter((w) => T.auth.hasWs(w.key)));
+      const wsCount = computed(() => myWs.value.length);
       const color = computed(() => (ws.value ? ws.value.color : T.cfg.value.general.primary));
+      const unread = computed(() => { void T.db.ver['chat.msg']; return T.session.user ? T.chat.totalUnread() : 0; });
       const items = computed(() => {
         if (!ws.value) return [];
         const out = [];
@@ -86,14 +110,23 @@
           if (k.startsWith('page.')) {
             const p = T.PAGES[k];
             if (!p || !T.auth.canPage(k)) continue;
-            out.push({ key: k, name: p.name, short: p.name.split(' ')[0], icon: p.icon, href: '#/ws/' + ws.value.key + '/p/' + k, active: route.parts[3] === k });
+            out.push({ key: k, name: p.name, short: p.short || p.name.split(' ')[0], icon: p.icon, href: '#/ws/' + ws.value.key + '/p/' + k, active: route.parts[3] === k });
           } else {
             const m = T.mod(k);
             if (!m || m.enabled === false || !T.auth.can('view', m)) continue;
-            out.push({ key: k, name: m.name, short: m.name.split(' ').slice(0, 2).join(' '), icon: m.icon, href: '#/ws/' + ws.value.key + '/m/' + k, active: route.parts[3] === k });
+            const dm = T.DEFAULTS.modules[k];
+            const short = m.short && dm && dm.name === m.name ? m.short : m.name.split(' ').slice(0, 2).join(' ');
+            out.push({ key: k, name: m.name, short, icon: m.icon, href: '#/ws/' + ws.value.key + '/m/' + k, active: route.parts[3] === k });
           }
         }
         return out;
+      });
+      // الشريط السفلي في الهاتف: أول قسمين، والقسم المفتوح حالياً يظهر مكان الثاني
+      const navItems = computed(() => {
+        const two = items.value.slice(0, 2);
+        const act = items.value.findIndex((x) => x.active);
+        if (act >= 2) two[1] = items.value[act];
+        return two;
       });
       const PAGE_VIEWS = { 'page.dashboard': 'DashboardView', 'page.reports': 'ReportsView', 'page.archive': 'ArchiveView', 'page.hours': 'HoursOverview', 'page.notes': 'NotesView', 'page.users': 'UsersView', 'page.activity': 'ActivityView', 'page.settings': 'SettingsView' };
       const deny = { template: '<div class="empty"><div class="big">🔒</div>ليست لديك صلاحية لهذه الصفحة</div>' };
@@ -102,6 +135,7 @@
         const p = route.parts;
         if (!p.length) return { c: notFound, props: {} };
         if (p[0] === 'me') return { c: 'MyView', props: {} };
+        if (p[0] === 'chat') return { c: 'ChatPage', props: {} };
         if (p[0] === 'account') return { c: 'AccountView', props: {} };
         if (p[0] === 'pick') return { c: 'WorkspacePicker', props: {} };
         if (p[0] === 'ws') {
@@ -117,16 +151,27 @@
         }
         return { c: notFound, props: {} };
       });
+      const pageName = computed(() => {
+        const p = route.parts;
+        if (p[0] !== 'ws' || p.length < 4) return '';
+        if (p[2] === 'm') { const m = T.mod(p[3]); return m ? m.icon + ' ' + m.name : ''; }
+        if (p[2] === 'p') { const pg = T.PAGES[p[3]]; return pg ? pg.icon + ' ' + pg.name : ''; }
+        return '';
+      });
       const title = computed(() => {
         const p = route.parts;
         if (p[0] === 'me') return '🙋 صفحتي';
+        if (p[0] === 'chat') return '💬 الدردشة';
         if (p[0] === 'account') return '👤 حسابي';
         if (p[0] === 'pick') return '🧭 الواجهات';
         return ws.value ? ws.value.icon + ' ' + ws.value.name : g.value.orgName;
       });
-      const switchWs = () => { if (wsCount.value > 1) location.hash = '#/pick'; };
+      // زر الرجوع على الهاتف: من أي صفحة داخلية إلى رئيسية الواجهة
+      const back = computed(() => (ws.value && route.parts.length > 2 ? '#/ws/' + ws.value.key : ''));
+      const openChat = () => { if (T.isNarrow.value) location.hash = '#/chat'; else chatOpen.value = !chatOpen.value; };
       const onNav = (e) => { if (e.target.closest('a')) drawer.value = false; };
-      return { drawer, g, user, ws, wsCount, color, items, view, title, switchWs, onNav, route, clock: T.useClock(), T };
+      watch(() => route.path, () => { wsMenu.value = false; chatOpen.value = false; });
+      return { drawer, wsMenu, chatOpen, g, user, ws, myWs, wsCount, color, unread, items, navItems, view, title, pageName, back, openChat, onNav, route, clock: T.useClock(), T };
     },
   };
 
@@ -148,6 +193,12 @@
   // ---------------- التشغيل ----------------
   async function boot() {
     await T.db.init();
+    if (T._localToRemote) {
+      // جهاز كان يعمل محلياً وأصبح مرتبطاً بالخادم الثابت: نرفع بياناته المحلية مرة واحدة
+      T._localToRemote = false;
+      T.db.setMeta('since', {}); T.db.delMeta('epoch');
+      if (T.db.count()) T.db.markAllDirty();
+    }
     if (!T.isRemote()) new T.LocalBackend().ensureDefault();
     T.applyTheme();
     watch(() => [T.cfg.value.general.theme, T.cfg.value.general.primary, T.cfg.value.general.fontScale, T.cfg.value.general.orgName], T.applyTheme);

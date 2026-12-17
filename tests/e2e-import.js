@@ -23,7 +23,7 @@ if (!DATA) { console.error('DATA=ملف البيانات'); process.exit(2); }
   try {
     await page.goto(APP);
     await page.waitForSelector('.login-page');
-    await page.fill('input[autocomplete=username]', 'DADER');
+    await page.fill('input[autocomplete=username]', 'BADER');
     await page.fill('input[type=password]', '123456');
     await page.click('button[type=submit]');
     await page.waitForSelector('.shell');

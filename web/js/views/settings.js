@@ -86,7 +86,7 @@
           <h3>أسماء الأدوار</h3>
           <div class="form-grid"><label v-for="(n, k) in form.roles" :key="k" class="field">{{ k }}<input class="input" v-model="form.roles[k]"></label></div>
         </div>
-        <div class="row" style="margin-top:1rem;position:sticky;bottom:.5rem">
+        <div class="row save-bar">
           <button class="btn primary lg" @click="save">💾 حفظ الإعدادات</button>
           <button class="btn" @click="reset">↩️ استعادة الافتراضي</button>
         </div>
@@ -259,7 +259,7 @@
             <p class="muted tiny">المدير العام له كل الصلاحيات دائماً.</p>
           </div>
 
-          <div class="row" style="position:sticky;bottom:.5rem">
+          <div class="row save-bar">
             <button class="btn primary lg" @click="save">💾 حفظ الصفحة</button>
             <button v-if="form.builtin" class="btn" @click="reset">↩️ استعادة الافتراضي</button>
             <button v-else class="btn danger" @click="removeMod">🗑️ حذف الصفحة</button>
@@ -471,7 +471,7 @@
           <button class="btn sm" @click="d.chart.push({label:'سلسلة', m:'', f:'', color:'#00b894'})">➕ سلسلة</button>
           <p class="muted tiny">ألوان مقترحة متمايزة لعمى الألوان: أزرق #257de0، برتقالي #f47230، فيروزي #00b894، بنفسجي #6a4ce2</p>
         </div>
-        <div class="row" style="position:sticky;bottom:.5rem"><button class="btn primary lg" @click="save">💾 حفظ</button><button class="btn" @click="reset">↩️ الافتراضي</button></div>
+        <div class="row save-bar"><button class="btn primary lg" @click="save">💾 حفظ</button><button class="btn" @click="reset">↩️ الافتراضي</button></div>
       </div>`,
     setup() {
       const d = reactive(U.clone(T.cfg.value.dashboard));
@@ -524,7 +524,7 @@
           <ol class="small">
             <li>أنشئ ملف Google Sheets جديد ← الإضافات ← Apps Script ← الصق ملف <span class="code">server/Code.gs</span>.</li>
             <li>نشر ← نشر جديد ← تطبيق ويب ← التنفيذ بصفتي ← الوصول: أي شخص ← انسخ الرابط.</li>
-            <li>الصق الرابط هنا في «تغيير رابط الخادم» على جهاز المدير، وسجّل الدخول DADER.</li>
+            <li>الصق الرابط هنا في «تغيير رابط الخادم» على جهاز المدير، وسجّل الدخول BADER.</li>
             <li>انسخ «رابط الربط» أعلاه وأرسله لكل الأجهزة، أو ضع الرابط في ملف <span class="code">config.js</span> لتُربط كل الأجهزة تلقائياً.</li>
           </ol>
           <p class="small">الدليل الكامل بالصور في ملف <span class="code">docs/دليل-التشغيل.md</span>.</p>
@@ -582,8 +582,10 @@
         const f = e.target.files[0]; if (!f) return;
         try {
           const data = JSON.parse(await U.readFile(f));
-          const recs = data.records || [];
-          const users = data.users || [];
+          // نسخ الإصدار 1.0 تحمل حساب المدير باسمه القديم (DADER) — الحساب الحالي BADER
+          const renamed = (id) => { const m = /^sys\.staff:(.+)$/.exec(id || ''); return !!(m && T.RENAMED_USERS[m[1]]); };
+          const recs = (data.records || []).filter((r) => !renamed(r.id));
+          const users = (data.users || []).filter((u) => !T.RENAMED_USERS[U.normalizeUser(u.username)]);
           if (!(await T.confirm('استيراد ' + recs.length + ' سجل' + (users.length ? ' و ' + users.length + ' مستخدم' : '') + '؟'))) return;
           const n = T.db.importRecords(recs, T.session.user.username);
           let nu = 0;
@@ -664,7 +666,7 @@
       const showConnect = ref(false);
       const showInstall = ref(false);
       const change = async () => {
-        if (pw.new1 !== pw.new2) return T.toast('كلمتا المرور غير متطابقتين', 'warn');
+        if (U.normPw(pw.new1) !== U.normPw(pw.new2)) return T.toast('كلمتا المرور غير متطابقتين', 'warn');
         if (String(pw.new1).length < 4) return T.toast('كلمة المرور قصيرة', 'warn');
         try {
           const be = T.backend();

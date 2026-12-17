@@ -9,24 +9,34 @@
  *       - التنفيذ بصفة (Execute as): أنا (Me)
  *       - من يمكنه الوصول (Who has access): أي شخص (Anyone)
  *  4) وافق على الأذونات ← انسخ رابط تطبيق الويب (ينتهي بـ /exec) وضعه في النظام
+ *  5) مهم: من القائمة أعلى المحرر اختر الدالة setup ← تشغيل (Run) ← وافق على كل الأذونات (ومنها Google Drive)
+ *     تُحفظ صور وفيديو الدردشة في مجلد «تاج الصحة - مرفقات الدردشة» بجانب هذا الملف في Drive
  *
- * الحساب الافتراضي للمدير:  DADER / 123456  (غيّره بعد أول دخول)
+ * التحديث لاحقاً (بدون تغيير الرابط):
+ *  الصق الكود الجديد ← حفظ ← شغّل setup ووافق على الأذونات ← نشر (Deploy) ← إدارة عمليات النشر (Manage deployments)
+ *  ← ✏️ تعديل ← الإصدار (Version): إصدار جديد (New version) ← نشر
+ *
+ * الحساب الافتراضي للمدير:  BADER / 123456  (غيّره بعد أول دخول)
+ * (في الإصدارات القديمة كان اسمه DADER خطأً — يُعاد تسميته تلقائياً إلى BADER مع الإبقاء على كلمة مروره)
  * نسيت كلمة مرور المدير؟ من قائمة «تاج الصحة» في الملف ← «إعادة كلمة مرور المدير».
  * ================================================================
  */
 
-var VERSION = '1.0.0';
+var VERSION = '1.1.0';
 var SHEETS = {
   log: ['rev', 'id', 'c', 'u', 'by', 'via', 'del', 'srv', 'data'],
   users: ['key', 'username', 'name', 'role', 'ws', 'active', 'salt', 'hash', 'profile', 'created', 'updated', 'fails', 'lockUntil'],
   sessions: ['token', 'key', 'created', 'device'],
   meta: ['k', 'v'],
 };
-var ALL_SCOPES = ['sys', 'att', 'dxn', 'herbs', 'mgr'];
+var ALL_SCOPES = ['sys', 'att', 'chat', 'dxn', 'herbs', 'mgr'];
 var SHOP_SCOPES = ['dxn', 'herbs'];
 var TOKEN_DAYS = 180;
 var MAX_DATA = 45000;
 var PULL_SCAN = 2500;
+var ADMIN_KEY = 'bader', ADMIN_USER = 'BADER';
+// حسابات أعيدت تسميتها: الاسم القديم ← الجديد (تبقى كلمة المرور كما هي)
+var RENAMED_USERS = { dader: 'bader' };
 var PUBLIC_FIELDS = ['username', 'name', 'role', 'ws', 'active', 'phone', 'job', 'color', 'rate', 'shop', 'schedule', 'note', 'canClockPhone', 'created'];
 
 // ============================== نقاط الدخول ==============================
@@ -77,6 +87,9 @@ function handle(b) {
     case 'admin.info': requireAdmin_(s); return { ok: true, info: info_() };
     case 'admin.compact': requireAdmin_(s); return compact_();
     case 'admin.views': requireAdmin_(s); return buildViews_(b.modules || {}, b.staff || {});
+    case 'media.put': return mediaPut_(s, b);
+    case 'media.get': return mediaGet_(s, b);
+    case 'media.del': return mediaDel_(s, b);
   }
   throw err('badaction', 'عملية غير معروفة: ' + a);
 }
@@ -121,20 +134,47 @@ function setup_() {
     for (var n in SHEETS) sheet_(n);
     if (!metaGet_('epoch')) metaSet_('epoch', Utilities.getUuid().slice(0, 8));
     if (!listUsers_().length) {
-      var salt = Utilities.getUuid();
-      var now = Date.now();
-      var admin = { key: 'dader', username: 'DADER', name: 'المدير', role: 'admin', ws: ['dxn', 'herbs', 'mgr'], active: true, salt: salt, hash: hash_('123456', salt), profile: {}, created: now, updated: now, fails: 0, lockUntil: 0 };
+      var admin = newAdmin_();
       writeUser_(admin, true);
-      appendLog_([{ id: 'sys.staff:dader', c: 'sys.staff', u: now, by: 'system', del: 0, d: publicUser_(admin) }], 'system');
+      appendLog_([{ id: 'sys.staff:' + ADMIN_KEY, c: 'sys.staff', u: admin.created, by: 'system', del: 0, d: publicUser_(admin) }], 'system');
     }
+    migrateUsers_();
   } finally { lock.releaseLock(); }
   c.put('ready', VERSION, 21600);
   _ready = true;
 }
+function newAdmin_() {
+  var salt = Utilities.getUuid(), now = Date.now();
+  return { key: ADMIN_KEY, username: ADMIN_USER, name: 'المدير', role: 'admin', ws: ['dxn', 'herbs', 'mgr'], active: true, salt: salt, hash: hash_('123456', salt), profile: {}, created: now, updated: now, fails: 0, lockUntil: 0 };
+}
+/** إعادة تسمية الحسابات القديمة (DADER ← BADER) مع الإبقاء على كلمة المرور والصلاحيات. آمنة للتكرار. */
+function migrateUsers_() {
+  for (var old in RENAMED_USERS) {
+    var key = RENAMED_USERS[old];
+    cache_().remove('users');
+    var u = findUser_(old);
+    if (!u || findUser_(key)) continue;
+    var now = Date.now();
+    u.key = key; u.username = key.toUpperCase(); u.updated = now;
+    writeUser_(u);
+    // جلسات الاسم القديم تنتهي، فيسجل الدخول بالاسم الجديد
+    var sh = sheet_('sessions'), n = sh.getLastRow() - 1;
+    if (n > 0) {
+      var vals = sh.getRange(2, 1, n, 2).getValues();
+      for (var i = vals.length - 1; i >= 0; i--) if (vals[i][1] === old) { cache_().remove('t:' + vals[i][0]); sh.deleteRow(i + 2); }
+    }
+    appendLog_([
+      { id: 'sys.staff:' + old, c: 'sys.staff', u: now, by: 'system', del: 1, d: {} },
+      { id: 'sys.staff:' + key, c: 'sys.staff', u: now, by: 'system', del: 0, d: publicUser_(u) },
+    ], 'system');
+  }
+}
 function setup() {
   cache_().remove('ready');
   setup_();
-  try { SpreadsheetApp.getUi().alert('الخادم جاهز ✓\nعدد السجلات: ' + (sheet_('log').getLastRow() - 1) + '\nعدد المستخدمين: ' + listUsers_().length); } catch (e) { /* */ }
+  var media = '';
+  try { media = '\nمجلد مرفقات الدردشة: ' + mediaFolder_().getName() + ' ✓'; } catch (e) { media = '\n⚠️ مجلد المرفقات: ' + e.message; }
+  try { SpreadsheetApp.getUi().alert('الخادم جاهز ✓\nعدد السجلات: ' + (sheet_('log').getLastRow() - 1) + '\nعدد المستخدمين: ' + listUsers_().length + media); } catch (e) { Logger.log('الخادم جاهز ✓' + media); }
 }
 
 function metaGet_(k) {
@@ -169,12 +209,16 @@ function sha256hex_(s) {
   for (var i = 0; i < bytes.length; i++) { var b = (bytes[i] + 256) % 256; out += (b < 16 ? '0' : '') + b.toString(16); }
   return out;
 }
+function latinDigits_(s) {
+  return String(s == null ? '' : s).replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+    .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); });
+}
 function hash_(pw, salt) {
-  var h = sha256hex_(salt + '|' + pw);
+  var h = sha256hex_(salt + '|' + latinDigits_(pw));
   for (var i = 0; i < 300; i++) h = sha256hex_(h + salt);
   return h;
 }
-function norm_(u) { return String(u || '').trim().toLowerCase(); }
+function norm_(u) { return latinDigits_(u || '').trim().toLowerCase(); }
 
 // ============================== المستخدمون ==============================
 function listUsers_() {
@@ -216,6 +260,7 @@ function publicUser_(u) {
 function login_(b) {
   var key = norm_(b.username);
   var u = findUser_(key);
+  if (!u && RENAMED_USERS[key] && findUser_(RENAMED_USERS[key])) throw err('badlogin', 'تم تغيير اسم المستخدم إلى ' + RENAMED_USERS[key].toUpperCase() + ' — ادخل به بنفس كلمة المرور');
   if (!u) throw err('badlogin', 'اسم المستخدم أو كلمة المرور غير صحيحة');
   var now = Date.now();
   if (u.lockUntil && u.lockUntil > now) throw err('locked', 'تم إيقاف الدخول مؤقتاً بسبب محاولات خاطئة كثيرة — حاول بعد ' + Math.ceil((u.lockUntil - now) / 60000) + ' دقيقة');
@@ -230,7 +275,7 @@ function login_(b) {
   var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   appendRow_(sheet_('sessions'), [token, key, String(now), cleanBy_(b.device, '-')], true);
   cache_().put('t:' + token, key, 21600);
-  return { ok: true, token: token, user: publicUser_(u), mustChange: String(b.password) === '123456' };
+  return { ok: true, token: token, user: publicUser_(u), mustChange: latinDigits_(b.password) === '123456' };
 }
 
 function auth_(token) {
@@ -346,23 +391,25 @@ function changePassword_(s, oldPw, newPw) {
 function resetAdminPassword() {
   setup_();
   cache_().remove('users');
-  var u = findUser_('dader');
+  migrateUsers_();
+  cache_().remove('users');
+  var u = findUser_(ADMIN_KEY);
   var now = Date.now();
   if (!u) {
-    var salt = Utilities.getUuid();
-    u = { key: 'dader', username: 'DADER', name: 'المدير', role: 'admin', ws: ['dxn', 'herbs', 'mgr'], active: true, salt: salt, hash: hash_('123456', salt), profile: {}, created: now, updated: now, fails: 0, lockUntil: 0 };
+    u = newAdmin_();
     writeUser_(u, true);
+    appendLog_([{ id: 'sys.staff:' + ADMIN_KEY, c: 'sys.staff', u: now, by: 'system', del: 0, d: publicUser_(u) }], 'system');
   } else {
     u.salt = Utilities.getUuid(); u.hash = hash_('123456', u.salt); u.active = true; u.role = 'admin'; u.fails = 0; u.lockUntil = 0; u.updated = now;
     writeUser_(u);
   }
-  try { SpreadsheetApp.getUi().alert('تمت إعادة كلمة مرور DADER إلى 123456 ✓'); } catch (e) { /* */ }
+  try { SpreadsheetApp.getUi().alert('تمت إعادة كلمة مرور ' + ADMIN_USER + ' إلى 123456 ✓'); } catch (e) { /* */ }
 }
 
 // ============================== الصلاحيات على البيانات ==============================
 function scopes_(s) {
   if (s.admin) return ALL_SCOPES.slice();
-  var out = ['sys', 'att'];
+  var out = ['sys', 'att', 'chat'];
   var ws = s.user.ws || [];
   for (var i = 0; i < ws.length; i++) if (out.indexOf(ws[i]) < 0) out.push(ws[i]);
   return out;
@@ -374,19 +421,95 @@ function hasShop_(s) {
   return false;
 }
 function scopeOf_(c) { var sc = String(c).split('.')[0]; return ALL_SCOPES.indexOf(sc) >= 0 ? sc : 'sys'; }
+// الدردشة: المعرّف chat.msg:<الغرفة>:<المرسل>:<الوقت> — الغرفة all للجميع أو مفتاح واجهة لأصحابها
+function chatParts_(id) { var p = String(id).split(':'); return { room: p[1] || '', author: p[2] || '' }; }
+function canRoom_(s, room) { return s.admin || room === 'all' || (s.user.ws || []).indexOf(room) >= 0; }
 function canRead_(s, scopes, c, id) {
   var sc = scopeOf_(c);
   if (scopes.indexOf(sc) < 0) return false;
   if (sc === 'att' && !hasShop_(s)) return String(id).indexOf('att.days:' + s.key + ':') === 0;
+  if (sc === 'chat') return c === 'chat.msg' && canRoom_(s, chatParts_(id).room);
   return true;
 }
 function canWrite_(s, c, id) {
   var sc = scopeOf_(c);
   if (c === 'sys.staff') return false;
+  if (sc === 'chat') {
+    if (c !== 'chat.msg') return false;
+    var cp = chatParts_(id);
+    if (!canRoom_(s, cp.room)) return false;
+    return s.admin || cp.author === s.key; // كل شخص يرسل ويعدل رسائله فقط، والمدير يستطيع حذف أي رسالة
+  }
   if (s.admin) return true;
   if (sc === 'sys') return c === 'sys.notes' && s.sup;
   if (sc === 'att') return hasShop_(s) || String(id).indexOf('att.days:' + s.key + ':') === 0;
   return (s.user.ws || []).indexOf(sc) >= 0;
+}
+
+// ============================== مرفقات الدردشة (صور وفيديو) ==============================
+// تحفظ في Google Drive داخل مجلد بجانب هذا الملف، مقسمة إلى أجزاء (حتى 2 ميجابايت تقريباً لكل جزء).
+// المعرّف: <الغرفة>:<المرسل>:<رمز> — نفس قواعد الدردشة: كل شخص يرفع باسمه في غرفه، والقراءة لأصحاب الغرفة.
+var MEDIA_FOLDER = 'تاج الصحة - مرفقات الدردشة';
+var MEDIA_MAX_PARTS = 40;
+var MEDIA_PART_B64 = 3000000;
+function mediaFolder_() {
+  var c = cache_();
+  var id = c.get('meta:mediaFolder') || metaGet_('mediaFolder');
+  if (id) {
+    try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) { c.put('meta:mediaFolder', id, 21600); return f; } } catch (e) { /* يُنشأ من جديد */ }
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    id = metaGet_('mediaFolder'); // ربما أنشأه طلب آخر أثناء الانتظار
+    if (id) { try { var f2 = DriveApp.getFolderById(id); if (!f2.isTrashed()) { c.put('meta:mediaFolder', id, 21600); return f2; } } catch (e) { /* */ } }
+    var folder = null;
+    try { var ps = DriveApp.getFileById(ss_().getId()).getParents(); if (ps.hasNext()) folder = ps.next().createFolder(MEDIA_FOLDER); } catch (e) { /* */ }
+    if (!folder) folder = DriveApp.createFolder(MEDIA_FOLDER);
+    metaSet_('mediaFolder', folder.getId());
+    c.put('meta:mediaFolder', folder.getId(), 21600);
+    return folder;
+  } finally { lock.releaseLock(); }
+}
+function mediaParts_(id) {
+  var m = /^([a-z0-9_\-]{1,24}):([^:\/\\"'<>]{1,40}):([a-z0-9]{4,32})$/i.exec(String(id || ''));
+  if (!m) throw err('invalid', 'معرّف مرفق غير صالح');
+  return { room: m[1], author: m[2] };
+}
+function mediaName_(id, part) { return 'm_' + Utilities.base64EncodeWebSafe(String(id)).replace(/=+$/, '') + '.' + part; }
+function mediaPut_(s, b) {
+  var mp = mediaParts_(b.id);
+  var mine = mp.author === s.key || (s.admin && RENAMED_USERS[mp.author] === s.key); // رفع معلّق من قبل إعادة تسمية الحساب
+  if (!canRoom_(s, mp.room) || !mine) throw err('forbidden', 'لا يمكنك الإرسال في هذه الغرفة');
+  var part = Number(b.part), parts = Number(b.parts), data = String(b.data || '');
+  if (!(parts >= 1 && parts <= MEDIA_MAX_PARTS && part >= 0 && part < parts && part % 1 === 0)) throw err('invalid', 'جزء غير صالح');
+  if (!data || data.length > MEDIA_PART_B64) throw err('invalid', 'حجم الجزء غير مسموح');
+  var mime = String(b.mime || '');
+  if (!/^(image|video)\/[a-z0-9.+\-]{1,40}$/i.test(mime)) throw err('invalid', 'نوع الملف غير مسموح (صور وفيديو فقط)');
+  var folder = mediaFolder_(), name = mediaName_(b.id, part);
+  var old = folder.getFilesByName(name);
+  while (old.hasNext()) old.next().setTrashed(true); // إعادة المحاولة تستبدل الجزء
+  folder.createFile(Utilities.newBlob(Utilities.base64Decode(data), mime, name));
+  return { ok: true, part: part };
+}
+function mediaGet_(s, b) {
+  var mp = mediaParts_(b.id);
+  if (!canRoom_(s, mp.room)) throw err('forbidden', 'لا تملك صلاحية هذه الغرفة');
+  var part = Number(b.part) || 0;
+  var it = mediaFolder_().getFilesByName(mediaName_(b.id, part));
+  if (!it.hasNext()) throw err('notfound', 'المرفق غير موجود — ربما حُذف أو لم يكتمل رفعه بعد');
+  var blob = it.next().getBlob();
+  return { ok: true, part: part, mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+function mediaDel_(s, b) {
+  var mp = mediaParts_(b.id);
+  if (!(s.admin || mp.author === s.key)) throw err('forbidden', 'لا يمكنك حذف هذا المرفق');
+  var parts = Math.min(MEDIA_MAX_PARTS, Number(b.parts) || 1), folder = mediaFolder_(), n = 0;
+  for (var i = 0; i < parts; i++) {
+    var it = folder.getFilesByName(mediaName_(b.id, i));
+    while (it.hasNext()) { it.next().setTrashed(true); n++; }
+  }
+  return { ok: true, deleted: n };
 }
 
 // ============================== المزامنة ==============================

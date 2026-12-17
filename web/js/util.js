@@ -231,7 +231,9 @@
     slug(s) {
       return String(s || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30);
     },
-    normalizeUser(u) { return String(u || '').trim().toLowerCase(); },
+    normalizeUser(u) { return U.latinDigits(String(u || '')).trim().toLowerCase(); },
+    /** كلمة المرور: لوحة المفاتيح العربية تكتب ١٢٣ بدل 123 — نوحدها */
+    normPw(p) { return U.latinDigits(p == null ? '' : String(p)); },
     sortBy(arr, key, dir = 1) {
       return arr.slice().sort((a, b) => {
         const x = typeof key === 'function' ? key(a) : a[key];
@@ -300,7 +302,7 @@
   U.sha256 = (str) => sha256Bytes(new TextEncoder().encode(str));
   /** تجزئة كلمة المرور (نفس الخوارزمية في الخادم Code.gs) */
   U.hashPassword = (pw, salt, rounds = 300) => {
-    let h = U.sha256(salt + '|' + pw);
+    let h = U.sha256(salt + '|' + U.normPw(pw));
     for (let i = 0; i < rounds; i++) h = U.sha256(h + salt);
     return h;
   };

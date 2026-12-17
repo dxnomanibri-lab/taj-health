@@ -46,13 +46,13 @@
   const workspaces = [
     {
       key: 'dxn', name: 'محل DXN', icon: '🏪', color: '#b4232b',
-      desc: 'جهاز المحل — الجرد اليومي والمصروفات والحضور',
-      items: ['dxn.cash', 'dxn.cupping', 'dxn.herbs', 'dxn.withdrawals', 'att.days', 'dxn.expenses', 'page.archive'],
+      desc: 'جهاز المحل — جرد المبالغ والمصروفات والسحب والحضور',
+      items: ['dxn.cash', 'dxn.expenses', 'dxn.withdrawals', 'att.days', 'page.archive'],
     },
     {
       key: 'herbs', name: 'محل الأعشاب', icon: '🌿', color: '#3f7d20',
-      desc: 'المنتجات والمبيعات والحجامة والمنتهي الصلاحية',
-      items: ['herbs.sales', 'herbs.products', 'herbs.cupping', 'herbs.expired', 'att.days', 'page.archive'],
+      desc: 'المبيعات وجدول الحجامة والمنتجات والمنتهي الصلاحية',
+      items: ['herbs.sales', 'herbs.cupping', 'herbs.products', 'herbs.expired', 'att.days', 'page.archive'],
     },
     {
       key: 'mgr', name: 'المدير', icon: '👔', color: '#334155',
@@ -66,7 +66,7 @@
 
   // ===================== محل DXN =====================
   add({
-    key: 'dxn.cash', scope: 'dxn', name: 'جرد المبالغ اليومية', icon: '💰', color: '#b4232b', layout: 'daily',
+    key: 'dxn.cash', scope: 'dxn', name: 'جرد المبالغ اليومية', short: 'الجرد', icon: '💰', color: '#b4232b', layout: 'daily',
     desc: 'الكاش قبل وبعد، الفيزا، التحويل — يحسب المجموع تلقائياً',
     fields: [
       { key: 'cash_before', label: 'الكاش قبل', type: 'money', prevFrom: 'cash_after', help: 'يُملأ تلقائياً من «الكاش بعد» لليوم السابق' },
@@ -80,7 +80,8 @@
     ],
   });
   add({
-    key: 'dxn.cupping', scope: 'dxn', name: 'جرد الحجامة', icon: '🩸', color: '#9f1239', layout: 'daily',
+    key: 'dxn.cupping', scope: 'dxn', name: 'جرد الحجامة — DXN (سجل قديم)', icon: '🩸', color: '#9f1239', layout: 'daily', legacy: true,
+    desc: 'صفحة قديمة أُلغيت من واجهة محل DXN — بياناتها السابقة محفوظة للأرشيف والتقارير',
     fields: [
       { key: 'cases', label: 'عدد الحالات', type: 'int', total: true },
       { key: 'amount', label: 'إجمالي المبلغ', type: 'money', total: true },
@@ -88,8 +89,8 @@
     ],
   });
   add({
-    key: 'dxn.herbs', scope: 'dxn', name: 'جرد محل الأعشاب', icon: '🌿', color: '#3f7d20', layout: 'daily',
-    desc: 'المبلغ المستلم من محل الأعشاب يومياً مع مقارنته بالمبيعات المسجلة هناك',
+    key: 'dxn.herbs', scope: 'dxn', name: 'جرد محل الأعشاب — DXN (سجل قديم)', icon: '🌿', color: '#3f7d20', layout: 'daily', legacy: true,
+    desc: 'صفحة قديمة أُلغيت من واجهة محل DXN — بياناتها السابقة محفوظة للأرشيف والتقارير',
     fields: [
       { key: 'amount', label: 'المبلغ الإجمالي', type: 'money', total: true },
       { key: 'sales_ref', label: 'مبيعات محل الأعشاب (تلقائي)', type: 'agg', agg: { module: 'herbs.sales', field: 'amount', op: 'sum' }, total: true, help: 'مجموع المبيعات المسجلة في جهاز محل الأعشاب لنفس اليوم' },
@@ -98,7 +99,7 @@
     ],
   });
   add({
-    key: 'dxn.expenses', scope: 'dxn', name: 'المصروفات', icon: '🧾', color: '#c2410c', layout: 'list',
+    key: 'dxn.expenses', scope: 'dxn', name: 'المصروفات', short: 'المصروفات', icon: '🧾', color: '#c2410c', layout: 'list',
     fields: [
       { key: 'date', label: 'التاريخ', type: 'date', required: true },
       { key: 'amount', label: 'المبلغ', type: 'money', required: true, total: true },
@@ -107,7 +108,7 @@
     ],
   });
   add({
-    key: 'dxn.withdrawals', scope: 'dxn', name: 'السحب من الصندوق', icon: '📤', color: '#7c3aed', layout: 'list',
+    key: 'dxn.withdrawals', scope: 'dxn', name: 'السحب من الصندوق', short: 'السحب', icon: '📤', color: '#7c3aed', layout: 'list',
     fields: [
       { key: 'date', label: 'التاريخ', type: 'date', required: true },
       { key: 'amount', label: 'المبلغ', type: 'money', required: true, total: true },
@@ -118,14 +119,14 @@
 
   // ===================== الحضور (مشترك) =====================
   add({
-    key: 'att.days', scope: 'att', name: 'الحضور وساعات العمل', icon: '🕘', color: '#0e7490', layout: 'attendance',
+    key: 'att.days', scope: 'att', name: 'الحضور وساعات العمل', short: 'الحضور', icon: '🕘', color: '#0e7490', layout: 'attendance',
     desc: 'تسجيل الحضور والانصراف للفترات، وحساب الساعات تلقائياً',
     fields: [{ key: 'note', label: 'ملاحظة', type: 'text' }],
   });
 
   // ===================== محل الأعشاب =====================
   add({
-    key: 'herbs.products', scope: 'herbs', name: 'قائمة المنتجات', icon: '📦', color: '#3f7d20', layout: 'catalog',
+    key: 'herbs.products', scope: 'herbs', name: 'قائمة المنتجات', short: 'المنتجات', icon: '📦', color: '#3f7d20', layout: 'catalog',
     stock: { qtyField: 'qty', salesModule: 'herbs.sales', expiredModule: 'herbs.expired' },
     fields: [
       { key: 'name', label: 'اسم المنتج', type: 'text', required: true, width: 220 },
@@ -138,27 +139,38 @@
     ],
   });
   add({
-    key: 'herbs.sales', scope: 'herbs', name: 'مبيعات محل الأعشاب', icon: '🛒', color: '#15803d', layout: 'sales',
-    desc: 'شاشة بيع سريعة — اختر المنتجات ويحسب المبلغ وينقص المخزون تلقائياً',
+    key: 'herbs.sales', scope: 'herbs', name: 'مبيعات محل الأعشاب', short: 'المبيعات', icon: '🛒', color: '#15803d', layout: 'sales',
+    desc: 'شاشة بيع سريعة — اختر المنتجات أو اكتب عدد المنتجات والمبلغ مباشرة، وينقص المخزون تلقائياً',
     fields: [
       { key: 'date', label: 'التاريخ', type: 'date', required: true },
       { key: 'items', label: 'الصنف', type: 'items' },
-      { key: 'count', label: 'العدد', type: 'formula', formula: 'items_count' },
+      { key: 'count', label: 'عدد المنتجات', type: 'formula', formula: 'items_count', total: true },
       { key: 'amount', label: 'المبلغ', type: 'money', total: true, required: true },
       { key: 'pay', label: 'طريقة الدفع', type: 'select', options: ['كاش', 'فيزا', 'تحويل'], default: 'كاش' },
       { key: 'note', label: 'ملاحظات', type: 'text' },
     ],
   });
+  // جدول الحجامة: كل حالة في سطر (مثل الورقة) — التاريخ واليوم تلقائيان والباقي يدوي
   add({
-    key: 'herbs.cupping', scope: 'herbs', name: 'حالات الحجامة', icon: '🩸', color: '#9f1239', layout: 'daily',
+    key: 'herbs.cupping', scope: 'herbs', name: 'جدول الحجامة', short: 'الحجامة', icon: '🩸', color: '#9f1239', layout: 'list', inline: true, v: 2,
+    printTitle: 'قائمة مواعيد الحجامة', countLabel: 'حالة',
+    desc: 'كل حالة في سطر — التاريخ واليوم يُسجّلان تلقائياً ويمكن تعديلهما، والباقي يدوي',
     fields: [
-      { key: 'cases', label: 'عدد الحالات', type: 'int', total: true },
-      { key: 'amount', label: 'المبلغ', type: 'money', total: true },
-      { key: 'note', label: 'الملاحظات', type: 'text', width: 220 },
+      { key: 'date', label: 'التاريخ', type: 'date', required: true },
+      { key: 'patient', label: 'اسم المريض', type: 'text', required: true, width: 140, autofill: ['phone', 'age', 'residence', 'condition'], help: 'إذا كان المريض مسجلاً سابقاً تُملأ بياناته تلقائياً' },
+      { key: 'phone', label: 'رقم الهاتف', type: 'phone', width: 100 },
+      { key: 'age', label: 'العمر', type: 'int', width: 50 },
+      { key: 'residence', label: 'مكان الإقامة', type: 'text', suggest: true, width: 95 },
+      { key: 'reason', label: 'سبب الحجامة', type: 'text', suggest: true, options: ['وقائية', 'علاجية', 'الإجهاد والإرهاق', 'آلام الظهر', 'آلام الرقبة والكتف', 'الصداع', 'أعصاب'], width: 110 },
+      { key: 'condition', label: 'الحالة المرضية', type: 'text', suggest: true, options: ['لا يوجد', 'السكري', 'الضغط', 'القلب', 'سيولة الدم'], width: 100 },
+      { key: 'cups', label: 'عدد الأكواب', type: 'int', total: true, width: 60 },
+      { key: 'amount', label: 'المبلغ', type: 'money', total: true, width: 70 },
+      { key: 'note', label: 'ملاحظات', type: 'text', hidden: true },
+      { key: 'cases', label: 'عدد الحالات (سجل يومي قديم)', type: 'int', hidden: true },
     ],
   });
   add({
-    key: 'herbs.expired', scope: 'herbs', name: 'المنتجات المنتهية الصلاحية', icon: '⏳', color: '#a16207', layout: 'list',
+    key: 'herbs.expired', scope: 'herbs', name: 'المنتجات المنتهية الصلاحية', short: 'المنتهية', icon: '⏳', color: '#a16207', layout: 'list',
     fields: [
       { key: 'date', label: 'التاريخ', type: 'date', required: true },
       { key: 'product', label: 'المنتج', type: 'product', required: true, width: 200 },
@@ -171,7 +183,7 @@
 
   // ===================== المدير =====================
   add({
-    key: 'mgr.invoices', scope: 'mgr', name: 'تفريغ فواتير الشراء', icon: '📑', color: '#334155', layout: 'list',
+    key: 'mgr.invoices', scope: 'mgr', name: 'تفريغ فواتير الشراء', short: 'الفواتير', icon: '📑', color: '#334155', layout: 'list',
     period: 'year', groupBy: 'quarter',
     desc: 'فواتير شراء DXN مقسمة على الأرباع (Q1–Q4) مع الحسابات التلقائية',
     perms: { employee: [], supervisor: ['view'] },
@@ -194,8 +206,8 @@
   const dashboard = {
     kpis: [
       { id: 'k1', label: 'دخل محل DXN', icon: '🏪', color: '#b4232b', period: 'month', sources: [{ m: 'dxn.cash', f: 'total' }] },
-      { id: 'k2', label: 'مبيعات محل الأعشاب', icon: '🌿', color: '#3f7d20', period: 'month', sources: [{ m: 'herbs.sales', f: 'amount' }] },
-      { id: 'k3', label: 'الحجامة (المحلين)', icon: '🩸', color: '#9f1239', period: 'month', sources: [{ m: 'dxn.cupping', f: 'amount' }, { m: 'herbs.cupping', f: 'amount' }] },
+      { id: 'k2', label: 'مبيعات محل الأعشاب', icon: '🌿', color: '#3f7d20', period: 'month', sources: [{ m: 'herbs.sales', f: 'amount' }], extra: { sources: [{ m: 'herbs.sales', f: 'count' }], suffix: ' منتج' } },
+      { id: 'k3', label: 'الحجامة', icon: '🩸', color: '#9f1239', period: 'month', sources: [{ m: 'herbs.cupping', f: 'amount' }, { m: 'dxn.cupping', f: 'amount' }], extra: { sources: [{ m: 'herbs.cupping', f: '__count' }, { m: 'dxn.cupping', f: 'cases' }], suffix: ' حالة' } },
       { id: 'k4', label: 'المصروفات', icon: '🧾', color: '#c2410c', period: 'month', sources: [{ m: 'dxn.expenses', f: 'amount' }] },
       { id: 'k5', label: 'السحب من الصندوق', icon: '📤', color: '#7c3aed', period: 'month', sources: [{ m: 'dxn.withdrawals', f: 'amount' }] },
       { id: 'k6', label: 'مبيعات VISA', icon: '💳', color: '#1d4ed8', period: 'month', sources: [{ m: 'dxn.cash', f: 'visa' }] },
@@ -212,17 +224,17 @@
   T.ICONS = ['💰', '🩸', '🌿', '🧾', '📤', '🕘', '📦', '🛒', '⏳', '📑', '📊', '📈', '👔', '🏪', '💳', '🧮', '📋', '🗂️', '📝', '🧴', '🍯', '🍵', '🧪', '🚚', '🔧', '⭐', '📅', '👥', '🏷️', '💵', '🧾', '📞', '🔔', '✅', '🎯', '🏦'];
   T.FIELD_TYPES = {
     text: 'نص', longtext: 'نص طويل', number: 'رقم', int: 'عدد صحيح', money: 'مبلغ مالي', date: 'تاريخ', month: 'شهر/سنة', time: 'وقت',
-    select: 'قائمة اختيار', check: 'نعم/لا', staff: 'موظف', product: 'منتج', formula: 'حقل محسوب (معادلة)', agg: 'مجموع من صفحة أخرى',
+    select: 'قائمة اختيار', check: 'نعم/لا', staff: 'موظف', product: 'منتج', phone: 'رقم هاتف', formula: 'حقل محسوب (معادلة)', agg: 'مجموع من صفحة أخرى',
   };
   T.LAYOUTS = { daily: 'جدول يومي (سطر لكل يوم)', list: 'سجل قيود (عدة قيود في اليوم)', catalog: 'قائمة ثابتة (بدون تاريخ)' };
   T.PAGES = {
-    'page.dashboard': { name: 'لوحة المعلومات', icon: '📊', color: '#0f766e', admin: false, mgr: true },
-    'page.reports': { name: 'التقارير وتقرير نهاية الشهر', icon: '📈', color: '#1d4ed8', mgr: true },
-    'page.archive': { name: 'أرشيف الأشهر', icon: '🗄️', color: '#57534e' },
-    'page.hours': { name: 'ساعات عمل الموظفين', icon: '👥', color: '#0e7490', mgr: true },
-    'page.notes': { name: 'التعليمات والإعلانات', icon: '📢', color: '#a16207' },
-    'page.users': { name: 'المستخدمون والصلاحيات', icon: '🔐', color: '#475569', admin: true },
-    'page.activity': { name: 'سجل التعديلات', icon: '🕓', color: '#64748b', mgr: true },
-    'page.settings': { name: 'الإعدادات والتخصيص', icon: '⚙️', color: '#334155', admin: true },
+    'page.dashboard': { name: 'لوحة المعلومات', short: 'اللوحة', icon: '📊', color: '#0f766e', admin: false, mgr: true },
+    'page.reports': { name: 'التقارير وتقرير نهاية الشهر', short: 'التقارير', icon: '📈', color: '#1d4ed8', mgr: true },
+    'page.archive': { name: 'أرشيف الأشهر', short: 'الأرشيف', icon: '🗄️', color: '#57534e' },
+    'page.hours': { name: 'ساعات عمل الموظفين', short: 'الساعات', icon: '👥', color: '#0e7490', mgr: true },
+    'page.notes': { name: 'التعليمات والإعلانات', short: 'التعليمات', icon: '📢', color: '#a16207' },
+    'page.users': { name: 'المستخدمون والصلاحيات', short: 'المستخدمون', icon: '🔐', color: '#475569', admin: true },
+    'page.activity': { name: 'سجل التعديلات', short: 'السجل', icon: '🕓', color: '#64748b', mgr: true },
+    'page.settings': { name: 'الإعدادات والتخصيص', short: 'الإعدادات', icon: '⚙️', color: '#334155', admin: true },
   };
 })();

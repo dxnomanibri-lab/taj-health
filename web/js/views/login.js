@@ -31,11 +31,17 @@
   C.ConnectSettings = {
     emits: ['close'],
     template: `
-      <Modal title="🔗 ربط هذا الجهاز بالخادم" @close="$emit('close')">
-        <p class="muted small" style="margin-top:0">الصق رابط الخادم (Google Apps Script) الذي أنشأه المدير. كل الأجهزة المرتبطة بنفس الرابط تتزامن تلقائياً. اتركه فارغاً للعمل محلياً على هذا الجهاز فقط.</p>
-        <label class="field">رابط الخادم
-          <input class="input code" v-model.trim="url" placeholder="https://script.google.com/macros/s/.../exec">
-        </label>
+      <Modal title="⚙️ إعدادات هذا الجهاز" @close="$emit('close')">
+        <div v-if="fixed && !advanced" class="card" style="background:var(--surface2)">
+          <div class="row"><span class="bold grow">🌐 الربط بالخادم مثبت في النظام ✓</span><button class="btn sm ghost" @click="advanced=true">تغيير (متقدم)</button></div>
+          <div class="muted small">كل الأجهزة تتصل تلقائياً بخادم المؤسسة بدون أي إعداد.</div>
+        </div>
+        <template v-else>
+          <p class="muted small" style="margin-top:0">الصق رابط الخادم (Google Apps Script) الذي أنشأه المدير. كل الأجهزة المرتبطة بنفس الرابط تتزامن تلقائياً. اتركه فارغاً للعمل محلياً على هذا الجهاز فقط.</p>
+          <label class="field">رابط الخادم
+            <input class="input code" v-model.trim="url" placeholder="https://script.google.com/macros/s/.../exec">
+          </label>
+        </template>
         <div class="row" style="margin:.6rem 0">
           <button class="btn" @click="test" :disabled="!url || testing">{{ testing ? 'جارٍ الاختبار…' : '🧪 اختبار الاتصال' }}</button>
           <span v-if="result" :class="result.ok ? 'ok' : 'bad'" class="small bold">{{ result.msg }}</span>
@@ -67,6 +73,8 @@
       const ws = ref(d.defaultWs);
       const testing = ref(false);
       const result = ref(null);
+      const fixed = computed(() => !!d.cfgUrl && d.serverUrl === d.cfgUrl);
+      const advanced = ref(false);
       const test = async () => {
         testing.value = true; result.value = null;
         try {
@@ -92,7 +100,7 @@
         } else T.toast('تم الحفظ');
         emit('close');
       };
-      return { url, mode, name, ws, test, testing, result, save, T };
+      return { url, mode, name, ws, test, testing, result, save, fixed, advanced, T };
     },
   };
 
@@ -144,7 +152,7 @@
             </div>
           </form>
           <div class="row small muted">
-            <button class="btn ghost sm" @click="showConnect=true">🔗 إعدادات الربط</button>
+            <button class="btn ghost sm" @click="showConnect=true">{{ fixedUrl ? '⚙️ إعدادات الجهاز' : '🔗 إعدادات الربط' }}</button>
             <button v-if="!T.isDesktop" class="btn ghost sm" @click="showInstall=true">📲 تثبيت كتطبيق</button>
             <span class="right tiny">الإصدار {{ T.APP_VERSION }}</span>
           </div>
@@ -163,6 +171,7 @@
       const passInp = ref(null);
       const userInp = ref(null);
       const remote = computed(() => T.isRemote());
+      const fixedUrl = computed(() => !!T.device.cfgUrl && T.device.serverUrl === T.device.cfgUrl);
       const staffList = computed(() => {
         const ws = T.device.defaultWs;
         return U.sortBy(T.auth.staff().filter((s) => s.active !== false && s.role !== 'admin' && (!ws || (s.ws || []).includes(ws) || s.shop === ws)), 'name');
@@ -207,7 +216,7 @@
         }
         form.username = '';
       };
-      return { cfg, g, form, err, busy, submit, quick, showConnect, showInstall, remote, staffList, showTiles, pick, passInp, userInp, onShift, isOn, norm, clock: useClock(), T };
+      return { cfg, g, form, err, busy, submit, quick, showConnect, showInstall, remote, fixedUrl, staffList, showTiles, pick, passInp, userInp, onShift, isOn, norm, clock: useClock(), T };
     },
   };
 

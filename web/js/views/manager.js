@@ -33,6 +33,33 @@
     },
   };
 
+  // ---------------- التنبيهات (اللوحة ورئيسية المدير) ----------------
+  T.mgrAlerts = function (ymv) {
+    void T.db.ver.__all;
+    const out = [];
+    const cash = T.mod('dxn.cash');
+    if (cash && ymv <= U.thisMonth()) {
+      const missing = U.monthDays(ymv).filter((d) => d < U.today() && !T.db.get('dxn.cash:' + d));
+      if (missing.length) out.push({ type: 'warn', title: 'أيام بدون جرد مبالغ: ' + missing.length, text: missing.slice(0, 8).map((d) => U.fmtDate(d)).join('، ') + (missing.length > 8 ? '…' : ''), href: '#/ws/dxn/m/dxn.cash?ym=' + ymv });
+    }
+    if (T.mod('herbs.products')) {
+      const prods = T.db.list('herbs.products');
+      const exp = prods.filter((p) => (T.stock.expiryState(p.d.expiry) || {}).state === 'expired');
+      const soon = prods.filter((p) => (T.stock.expiryState(p.d.expiry) || {}).state === 'soon');
+      const low = prods.filter((p) => T.stock.current(p) <= (+T.cfg.value.general.lowStock || 0));
+      if (exp.length) out.push({ type: 'bad', title: 'منتجات منتهية الصلاحية في القائمة: ' + exp.length, text: exp.slice(0, 6).map((p) => p.d.name).join('، '), href: '#/ws/herbs/m/herbs.products' });
+      if (soon.length) out.push({ type: 'warn', title: 'منتجات تنتهي خلال ' + T.cfg.value.general.expiryAlertDays + ' يوم: ' + soon.length, text: soon.slice(0, 6).map((p) => p.d.name).join('، '), href: '#/ws/herbs/m/herbs.products' });
+      if (low.length) out.push({ type: 'info', title: 'منتجات مخزونها منخفض: ' + low.length, text: low.slice(0, 6).map((p) => p.d.name).join('، '), href: '#/ws/herbs/m/herbs.products' });
+    }
+    if (T.mod('dxn.herbs')) {
+      const rows = T.calc.dailyRows(T.mod('dxn.herbs'), ymv).filter((r) => r.rec && r.vals.diff != null && Math.abs(r.vals.diff) > 0.0005);
+      if (rows.length) out.push({ type: 'warn', title: 'فروقات بين مبلغ الأعشاب المستلم والمبيعات: ' + rows.length + ' يوم', text: rows.slice(0, 5).map((r) => U.fmtDate(r.date) + ' (' + U.fmtMoney(r.vals.diff) + ')').join('، '), href: '#/ws/mgr/m/dxn.herbs?ym=' + ymv });
+    }
+    if (T.pending.value) out.push({ type: 'info', title: 'تغييرات بانتظار المزامنة: ' + T.pending.value, text: T.sync.error || 'سترفع تلقائياً عند توفر الاتصال' });
+    if (T.sync.status === 'error' || T.sync.status === 'auth') out.push({ type: 'bad', title: 'مشكلة في المزامنة', text: T.sync.error });
+    return out;
+  };
+
   // ---------------- لوحة المعلومات ----------------
   C.DashboardView = {
     template: `
@@ -41,7 +68,6 @@
           <div class="title">📊 لوحة المعلومات</div>
           <PeriodNav v-model="ym"></PeriodNav>
           <span class="right row">
-            <SyncPill></SyncPill>
             <a v-if="T.auth.isAdmin()" class="btn sm ghost" href="#/ws/mgr/p/page.settings?tab=dash">⚙️ تخصيص اللوحة</a>
           </span>
         </div>
@@ -51,7 +77,8 @@
           <div v-for="k in kpis" :key="k.id" class="kpi" :style="{'--c': k.color}">
             <div class="l">{{ k.icon }} {{ k.label }}</div>
             <div class="v num">{{ k.text }}</div>
-            <div class="s">{{ k.periodLabel }}<span v-if="k.prevText"> • الشهر السابق {{ k.prevText }}</span></div>
+            <div class="s"><span v-if="k.extraText" class="bold">{{ k.extraText }} • </span>{{ k.periodLabel }}
+              <span v-if="k.delta != null" class="delta" :class="k.delta >= 0 ? 'up' : 'down'" :title="'مقارنة بالشهر السابق — ' + k.prevText">{{ k.delta >= 0 ? '▲' : '▼' }} {{ Math.abs(k.delta) }}%</span></div>
           </div>
         </div>
         <div class="card" style="margin-top:1rem">
@@ -90,10 +117,30 @@
           const per = k.period || 'month';
           const pk = per === 'today' ? 'day' : per;
           const val = U.sum(k.sources || [], (s) => T.calc.sumOf(s.m, s.f, pk, periodKey(per)));
-          let prev = null;
-          if (per === 'month') prev = U.sum(k.sources || [], (s) => T.calc.sumOf(s.m, s.f, 'month', U.addMonths(ym.value, -1)));
           const fmt = (v) => (k.unit === 'hours' ? U.fmtDuration(v * 60) : k.unit === 'count' ? U.fmtNum(v, 0) : U.fmtMoney(v, true));
-          return Object.assign({}, k, { text: fmt(val), periodLabel: periodLabel(per), prevText: prev != null ? fmt(prev) : null });
+          // المقارنة بالشهر السابق: للشهر الحالي نقارن الأيام المكتملة فقط (1 حتى أمس) بنفس الأيام من الشهر السابق
+          let delta = null, prevText = '';
+          if (per === 'month') {
+            const pm = U.addMonths(ym.value, -1);
+            const sum = (p, key) => U.sum(k.sources || [], (s) => T.calc.sumOf(s.m, s.f, p, key));
+            let cur = val, prev = null;
+            if (ym.value === U.thisMonth()) {
+              const d = +U.today().slice(8, 10) - 1;
+              if (d >= 1) {
+                const last = Math.min(d, U.monthDays(pm).length);
+                cur = sum('range', ym.value + '-01..' + ym.value + '-' + String(d).padStart(2, '0'));
+                prev = sum('range', pm + '-01..' + pm + '-' + String(last).padStart(2, '0'));
+                prevText = 'الأيام 1–' + d + ' من هذا الشهر: ' + fmt(cur) + ' — نفس الأيام من ' + U.monthLabel(pm) + ': ' + fmt(prev);
+              }
+            } else {
+              prev = sum('month', pm);
+              prevText = U.monthLabel(pm) + ': ' + fmt(prev);
+            }
+            if (prev) delta = Math.round(((cur - prev) / Math.abs(prev)) * 100);
+          }
+          let extraText = '';
+          if (k.extra && k.extra.sources) extraText = U.fmtNum(U.sum(k.extra.sources, (s) => T.calc.sumOf(s.m, s.f, pk, periodKey(per))), 0) + (k.extra.suffix || '');
+          return Object.assign({}, k, { text: fmt(val), periodLabel: periodLabel(per), prevText, delta, extraText });
         });
       });
       const chart = computed(() => {
@@ -115,31 +162,7 @@
           totals: ['المجموع', ''].concat(s.map((x) => U.sum(x.data))).concat([U.sum(s, (x) => U.sum(x.data))]),
         };
       };
-      const alerts = computed(() => {
-        void T.db.ver.__all;
-        const out = [];
-        const cash = T.mod('dxn.cash');
-        if (cash && ym.value <= U.thisMonth()) {
-          const missing = U.monthDays(ym.value).filter((d) => d < U.today() && !T.db.get('dxn.cash:' + d));
-          if (missing.length) out.push({ type: 'warn', title: 'أيام بدون جرد مبالغ: ' + missing.length, text: missing.slice(0, 8).map((d) => U.fmtDate(d)).join('، ') + (missing.length > 8 ? '…' : ''), href: '#/ws/dxn/m/dxn.cash?ym=' + ym.value });
-        }
-        if (T.mod('herbs.products')) {
-          const prods = T.db.list('herbs.products');
-          const exp = prods.filter((p) => (T.stock.expiryState(p.d.expiry) || {}).state === 'expired');
-          const soon = prods.filter((p) => (T.stock.expiryState(p.d.expiry) || {}).state === 'soon');
-          const low = prods.filter((p) => T.stock.current(p) <= (+T.cfg.value.general.lowStock || 0));
-          if (exp.length) out.push({ type: 'bad', title: 'منتجات منتهية الصلاحية في القائمة: ' + exp.length, text: exp.slice(0, 6).map((p) => p.d.name).join('، '), href: '#/ws/herbs/m/herbs.products' });
-          if (soon.length) out.push({ type: 'warn', title: 'منتجات تنتهي خلال ' + T.cfg.value.general.expiryAlertDays + ' يوم: ' + soon.length, text: soon.slice(0, 6).map((p) => p.d.name).join('، '), href: '#/ws/herbs/m/herbs.products' });
-          if (low.length) out.push({ type: 'info', title: 'منتجات مخزونها منخفض: ' + low.length, text: low.slice(0, 6).map((p) => p.d.name).join('، '), href: '#/ws/herbs/m/herbs.products' });
-        }
-        if (T.mod('dxn.herbs')) {
-          const rows = T.calc.dailyRows(T.mod('dxn.herbs'), ym.value).filter((r) => r.rec && r.vals.diff != null && Math.abs(r.vals.diff) > 0.0005);
-          if (rows.length) out.push({ type: 'warn', title: 'فروقات بين مبلغ الأعشاب المستلم والمبيعات: ' + rows.length + ' يوم', text: rows.slice(0, 5).map((r) => U.fmtDate(r.date) + ' (' + U.fmtMoney(r.vals.diff) + ')').join('، '), href: '#/ws/dxn/m/dxn.herbs?ym=' + ym.value });
-        }
-        if (T.pending.value) out.push({ type: 'info', title: 'تغييرات بانتظار المزامنة: ' + T.pending.value, text: T.sync.error || 'سترفع تلقائياً عند توفر الاتصال' });
-        if (T.sync.status === 'error' || T.sync.status === 'auth') out.push({ type: 'bad', title: 'مشكلة في المزامنة', text: T.sync.error });
-        return out;
-      });
+      const alerts = computed(() => T.mgrAlerts(ym.value));
       const onShift = computed(() => T.att.onShiftNow());
       const recent = computed(() => T.activity(8));
       return { ym, kpis, chart, alerts, onShift, recent, buildDaily, weak, U, T };
@@ -174,7 +197,13 @@
           <span class="right"></span>
           <ExportButtons :build="build" name="سجل التعديلات"></ExportButtons>
         </div>
-        <div class="table-wrap">
+        <div v-if="T.isNarrow.value">
+          <div v-for="a in rows.slice(0, 200)" :key="a.id" class="rec-card">
+            <div class="row nowrap"><span class="badge" :class="a.act==='حذف' ? 'bad' : a.act==='إضافة' ? 'ok' : 'info'">{{ a.act }}</span><span class="bold grow ellipsis">{{ a.modName }}</span><span class="muted tiny nowrap">{{ U.relTime(a.u) }}</span></div>
+            <div class="rec-meta"><span>{{ T.auth.staffName(a.by) }}</span><span v-if="a.date" class="num">{{ U.fmtDate(a.date) }}</span><span v-if="a.what">{{ a.what }}</span><span>{{ a.dirty ? '⏳ بانتظار المزامنة' : '' }}</span></div>
+          </div>
+        </div>
+        <div v-else class="table-wrap">
           <table class="grid">
             <thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>الصفحة</th><th>تاريخ السجل</th><th>التفاصيل</th><th>المزامنة</th></tr></thead>
             <tbody><tr v-for="a in rows" :key="a.id">
@@ -221,7 +250,7 @@
             <button class="btn" @click="T.exporter.pdf(sheets(), R.fileName(ym))">📄 PDF</button>
             <button class="btn" @click="T.exporter.xlsx(sheets(), R.fileName(ym))">📊 Excel</button>
           </div>
-          <div style="display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:1rem" class="rep-grid">
+          <div class="rep-grid">
             <div class="card">
               <h3>محتويات التقرير</h3>
               <label v-for="s in R.SECTIONS" :key="s.key" class="check" style="display:flex;margin:.35rem 0"><input type="checkbox" :value="s.key" v-model="sections"> {{ s.label }}</label>
@@ -298,18 +327,25 @@
       const ALL_COLS = [
         { label: 'دخل DXN', m: 'dxn.cash', f: 'total' },
         { label: 'VISA', m: 'dxn.cash', f: 'visa' },
-        { label: 'حجامة DXN', m: 'dxn.cupping', f: 'amount' },
         { label: 'مبيعات الأعشاب', m: 'herbs.sales', f: 'amount' },
-        { label: 'حجامة الأعشاب', m: 'herbs.cupping', f: 'amount' },
+        { label: 'الحجامة', m: 'herbs.cupping', f: 'amount' },
+        { label: 'حالات الحجامة', m: 'herbs.cupping', f: '__count', type: 'count' },
+        { label: 'حجامة DXN (قديم)', m: 'dxn.cupping', f: 'amount', legacy: true },
         { label: 'المصروفات', m: 'dxn.expenses', f: 'amount' },
         { label: 'السحب', m: 'dxn.withdrawals', f: 'amount' },
         { label: 'ساعات العمل', m: 'att.days', f: '__hours', type: 'duration' },
       ];
-      const cols = computed(() => ALL_COLS.filter((c) => T.mod(c.m)));
-      const fmtC = (c, v) => (!v ? '' : c.type === 'duration' ? U.fmtDuration(v) : U.fmtMoney(v));
+      // الأعمدة القديمة تظهر فقط إذا كان فيها بيانات للسنة المعروضة
+      const cols = computed(() => { void T.db.ver.__all; return ALL_COLS.filter((c) => T.mod(c.m) && (!c.legacy || T.calc.hasData(c.m, 'year', (tab.value === 'year' ? year.value : ym.value.slice(0, 4))))); });
+      const fmtC = (c, v) => (!v ? '' : c.type === 'duration' ? U.fmtDuration(v) : c.type === 'count' ? U.fmtNum(v, 0) : U.fmtMoney(v));
       const dailyRows = computed(() => {
         void T.db.ver.__all;
         const maps = cols.value.map((c) => {
+          if (c.f === '__count') {
+            const m = new Map();
+            for (const r of T.db.list(c.m)) { const dt = T.calc.dateOf(r); if (dt && dt.startsWith(ym.value)) m.set(dt, (m.get(dt) || 0) + (U.toNum(r.d.cases) || 1)); }
+            return m;
+          }
           if (c.f === '__hours') {
             const m = new Map();
             for (const r of T.db.list('att.days')) if ((r.d.date || '').startsWith(ym.value)) m.set(r.d.date, (m.get(r.d.date) || 0) + T.att.minutes(r.d));
@@ -328,7 +364,7 @@
         }
         return out;
       });
-      const expCols = () => cols.value.map((c) => ({ label: c.label, type: c.type === 'duration' ? 'duration' : 'money' }));
+      const expCols = () => cols.value.map((c) => ({ label: c.label, type: c.type === 'duration' ? 'duration' : c.type === 'count' ? 'int' : 'money' }));
       const buildDaily = () => ({
         title: 'الملخص اليومي الموحد', subtitle: U.monthLabel(ym.value),
         columns: [{ label: 'التاريخ', type: 'date' }, { label: 'اليوم' }].concat(expCols()),
@@ -351,13 +387,16 @@
     template: `
       <div>
         <div class="page-head"><div class="title">🗄️ أرشيف الأشهر</div><div class="desc">كل بيانات الأشهر الماضية محفوظة هنا — افتح أي شهر لعرض جداوله أو طباعة تقريره</div></div>
-        <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr))">
-          <button v-for="m in months" :key="m.ym" class="card" style="text-align:start;cursor:pointer;border-inline-start:5px solid" :style="{borderInlineStartColor: m.ym===sel ? 'var(--ws)' : 'var(--border)'}" @click="sel = m.ym">
-            <div class="row"><span class="bold grow" style="font-size:1.1rem">{{ U.monthLabel(m.ym) }}</span>
+        <div v-for="y in years" :key="y.year" class="year-block">
+          <div class="year-label">{{ y.year }}</div>
+          <div class="month-grid">
+            <button v-for="m in y.months" :key="m.ym" type="button" class="month-chip" :class="{sel: m.ym === sel, empty: !m.count}" @click="sel = m.ym">
+              <span class="mn">{{ U.monthLabel(m.ym).split(' ')[0] }}</span>
+              <span class="mc">{{ m.count ? m.count + ' سجل' : '—' }}</span>
               <span v-if="m.ym===U.thisMonth()" class="badge info">الحالي</span>
-              <span v-else-if="R.closing(m.ym)" class="badge ok">🔒 مقفل</span></div>
-            <div class="muted small">{{ m.count }} سجل</div>
-          </button>
+              <span v-else-if="R.closing(m.ym)" class="badge ok">🔒</span>
+            </button>
+          </div>
         </div>
         <div v-if="sel" class="card" style="margin-top:1rem">
           <div class="row" style="margin-bottom:.8rem">
@@ -377,18 +416,25 @@
     setup(p) {
       const months = computed(() => R.months());
       const sel = ref(T.route.query.ym || (months.value[1] || months.value[0] || {}).ym);
+      // كل أشهر السنة مرتبة (حتى الفارغة) ليسهل الوصول لأي شهر
+      const years = computed(() => {
+        const by = new Map(months.value.map((m) => [m.ym, m]));
+        const ys = Array.from(new Set(months.value.map((m) => m.ym.slice(0, 4)))).sort().reverse();
+        return ys.map((y) => ({ year: y, months: Array.from({ length: 12 }, (_, i) => y + '-' + U.pad(i + 1)).filter((k) => k <= U.thisMonth() || by.has(k)).reverse().map((k) => by.get(k) || { ym: k, count: 0, mods: {} }) }));
+      });
       const wsKey = computed(() => (p.ws && p.ws.key) || 'mgr');
       const tiles = computed(() => {
         const m = months.value.find((x) => x.ym === sel.value) || { mods: {} };
         const out = [];
         const allMods = Object.values(T.cfg.value.modules).filter((x) => x.layout !== 'catalog' && x.enabled !== false && T.auth.can('view', x));
         for (const mod of allMods) {
+          if (mod.legacy && !m.mods[mod.key]) continue; // صفحات قديمة: تظهر فقط في الأشهر التي فيها بيانات
           const ws = T.cfg.value.workspaces.find((w) => (w.items || []).includes(mod.key) && T.auth.hasWs(w.key)) || T.ws(wsKey.value);
           if (!ws) continue;
-          if (wsKey.value !== 'mgr' && !(T.ws(wsKey.value).items || []).includes(mod.key)) continue;
-          out.push({ key: mod.key, name: mod.name, icon: mod.icon, color: mod.color, sub: (m.mods[mod.key] || 0) + ' سجل', href: '#/ws/' + ws.key + '/m/' + mod.key + '?ym=' + sel.value });
+          if (wsKey.value !== 'mgr' && !mod.legacy && !(T.ws(wsKey.value).items || []).includes(mod.key)) continue;
+          out.push({ key: mod.key, name: mod.name, icon: mod.icon, color: mod.color, legacy: !!mod.legacy, sub: (m.mods[mod.key] || 0) + ' سجل', href: '#/ws/' + ws.key + '/m/' + mod.key + '?ym=' + sel.value });
         }
-        return out;
+        return out.sort((a, b) => (a.legacy ? 1 : 0) - (b.legacy ? 1 : 0)); // السجلات القديمة في الآخر
       });
       const allExcel = () => {
         const sheets = [];
@@ -400,7 +446,7 @@
         }
         T.exporter.xlsx(sheets, 'كل جداول ' + U.monthLabel(sel.value));
       };
-      return { months, sel, tiles, allExcel, R, U, T };
+      return { months, years, sel, tiles, allExcel, R, U, T };
     },
   };
 
@@ -461,7 +507,15 @@
           <div class="desc">{{ remote ? 'الحسابات محفوظة على الخادم وتعمل على كل الأجهزة' : 'وضع محلي: الحسابات على هذا الجهاز فقط — اربط الخادم ليعمل الحساب على كل الأجهزة' }}</div>
           <span class="right row"><button class="btn" @click="load">🔄</button><button class="btn primary" @click="edit(null)">➕ مستخدم جديد</button></span></div>
         <div v-if="err" class="card bad">{{ err }}</div>
-        <div class="table-wrap auto-h">
+        <div v-if="T.isNarrow.value" class="user-cards">
+          <div v-for="u in users" :key="u.username" class="rec-card" @click="edit(u)">
+            <div class="row nowrap"><Avatar :name="u.name" :color="u.color" sm></Avatar><span class="bold grow ellipsis">{{ u.name }}</span>
+              <span class="badge" :class="u.active===false ? 'bad' : 'ok'">{{ u.active===false ? 'موقوف' : 'فعال' }}</span></div>
+            <div class="rec-meta"><span><span class="muted">الدخول:</span> <b class="code">{{ u.username }}</b></span><span><span class="muted">الدور:</span> <b>{{ roles[u.role] || u.role }}</b></span>
+              <span><span class="muted">الواجهات:</span> <b>{{ u.role==='admin' ? 'الكل' : (u.ws||[]).map(k => (T.ws(k)||{}).name || k).join('، ') || 'صفحته فقط' }}</b></span></div>
+          </div>
+        </div>
+        <div v-else class="table-wrap auto-h">
           <table class="grid">
             <thead><tr><th>الاسم</th><th>اسم المستخدم</th><th>الدور</th><th>الواجهات</th><th>محل الحضور</th><th>الهاتف</th><th>الحالة</th><th></th></tr></thead>
             <tbody>

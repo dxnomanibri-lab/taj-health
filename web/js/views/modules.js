@@ -36,61 +36,156 @@
   };
 
   // ======================== الصفحة الرئيسية للمساحة ========================
-  C.WorkspaceHome = {
+  const greet = () => { const h = new Date().getHours(); return h < 12 ? 'صباح الخير' : 'مساء الخير'; };
+
+  /** بطاقات الأقسام (تستخدم في رئيسية المحل والمدير) */
+  function useTiles(wsRef) {
+    return computed(() => {
+      const ws = wsRef();
+      const out = [];
+      const today = U.today();
+      for (const key of ws.items || []) {
+        if (key.startsWith('page.')) {
+          const pg = T.PAGES[key];
+          if (!pg || !T.auth.canPage(key)) continue;
+          out.push({ key, name: pg.name, icon: pg.icon, color: pg.color, href: '#/ws/' + ws.key + '/p/' + key, sub: '' });
+          continue;
+        }
+        const m = T.mod(key);
+        if (!m || m.enabled === false || !T.auth.can('view', m)) continue;
+        let sub = '';
+        if (m.layout === 'daily') {
+          const r = T.db.get(m.key + ':' + today);
+          sub = r ? 'اليوم: مسجّل ✓' : 'اليوم: لم يسجل بعد';
+        } else if (m.layout === 'list' || m.layout === 'sales') {
+          const rows = T.db.list(m.key).filter((r) => r.d.date === today);
+          const tf = (m.fields || []).find((f) => f.total && ['money', 'formula'].includes(f.type));
+          const n = m.layout === 'sales' ? U.sum(rows, (r) => T.calc.row(m, r.d).items_count || 0) : m.countLabel ? U.sum(rows, (r) => U.toNum(r.d.cases) || 1) : rows.length;
+          const unit = m.layout === 'sales' ? 'منتج' : m.countLabel || 'قيد';
+          sub = 'اليوم: ' + U.fmtNum(n) + ' ' + unit + (tf && rows.length ? ' — ' + U.fmtMoney(U.sum(rows, (r) => U.toNum(T.calc.row(m, r.d)[tf.key])), true) : '');
+        } else if (m.layout === 'catalog') {
+          sub = T.db.list(m.key).length + ' عنصر';
+        } else if (m.layout === 'attendance') {
+          const on = T.att.onShiftNow();
+          sub = on.length ? 'في الدوام: ' + on.map((x) => x.staff.name.split(' ')[0]).join('، ') : 'لا أحد في الدوام الآن';
+        }
+        out.push({ key, name: m.name, icon: m.icon, color: m.color || ws.color, href: '#/ws/' + ws.key + '/m/' + m.key, sub });
+      }
+      return out;
+    });
+  }
+
+  /** التعليمات والإعلانات (بطاقة في الرئيسية بجانب الدردشة) */
+  C.NotesPanel = {
     props: { ws: Object },
     template: `
-      <div>
-        <div class="page-head">
-          <div class="title">{{ ws.icon }} {{ ws.name }}</div>
-          <div class="desc">{{ U.fmtDate(U.today(), true) }}</div>
-          <a v-if="T.auth.isAdmin()" class="btn sm ghost right" :href="'#/ws/mgr/p/page.settings?tab=ws&key=' + ws.key">⚙️ تخصيص الواجهة</a>
-        </div>
-        <ClockCard v-if="showClock" :shop="ws.key" compact style="margin-bottom:1rem"></ClockCard>
-        <div class="tiles">
-          <a v-for="t in tiles" :key="t.key" class="tile" :style="{'--c': t.color}" :href="t.href">
-            <span class="ic">{{ t.icon }}</span>
-            <span><span class="nm">{{ t.name }}</span><br><span class="sub">{{ t.sub }}</span></span>
-          </a>
-        </div>
-        <div v-if="notes.length" class="section-title">📢 تعليمات وإعلانات</div>
-        <div v-for="n in notes" :key="n.id" class="card note-card" :style="{'--c': n.d.color || ws.color}">
-          <div class="bold">{{ n.d.title }}</div><div class="body">{{ n.d.body }}</div>
+      <div class="card home-panel">
+        <div class="panel-head"><h3>📢 التعليمات والإعلانات</h3>
+          <a class="btn sm ghost right" :href="'#/ws/' + ws.key + '/p/page.notes'">{{ T.auth.isSup() ? '✏️ إدارة' : 'عرض الكل' }}</a></div>
+        <div class="panel-body">
+          <div v-if="!notes.length" class="empty small"><div class="big">📭</div>لا توجد تعليمات حالياً</div>
+          <div v-for="n in notes" :key="n.id" class="note-item" :style="{'--c': n.d.color || ws.color}">
+            <div class="row nowrap"><span class="bold grow">{{ n.d.pinned ? '📌 ' : '' }}{{ n.d.title }}</span><span class="muted tiny nowrap">{{ U.relTime(n.d.at) }}</span></div>
+            <div class="body small">{{ n.d.body }}</div>
+          </div>
         </div>
       </div>`,
     setup(p) {
-      const tiles = computed(() => {
-        const out = [];
-        const today = U.today();
-        for (const key of p.ws.items || []) {
-          if (key.startsWith('page.')) {
-            const pg = T.PAGES[key];
-            if (!pg || !T.auth.canPage(key)) continue;
-            out.push({ key, name: pg.name, icon: pg.icon, color: pg.color, href: '#/ws/' + p.ws.key + '/p/' + key, sub: '' });
-            continue;
-          }
-          const m = T.mod(key);
-          if (!m || m.enabled === false || !T.auth.can('view', m)) continue;
-          let sub = '';
-          if (m.layout === 'daily') {
-            const r = T.db.get(m.key + ':' + today);
-            sub = r ? 'اليوم: مسجّل ✓' : 'اليوم: لم يسجل بعد';
-          } else if (m.layout === 'list' || m.layout === 'sales') {
-            const rows = T.db.list(m.key).filter((r) => r.d.date === today);
-            const tf = (m.fields || []).find((f) => f.total && ['money', 'formula'].includes(f.type));
-            sub = 'اليوم: ' + rows.length + ' قيد' + (tf && rows.length ? ' — ' + U.fmtMoney(U.sum(rows, (r) => U.toNum(T.calc.row(m, r.d)[tf.key])), true) : '');
-          } else if (m.layout === 'catalog') {
-            sub = T.db.list(m.key).length + ' عنصر';
-          } else if (m.layout === 'attendance') {
-            const on = T.att.onShiftNow();
-            sub = on.length ? 'في الدوام: ' + on.map((x) => x.staff.name.split(' ')[0]).join('، ') : 'لا أحد في الدوام الآن';
-          }
-          out.push({ key, name: m.name, icon: m.icon, color: m.color || p.ws.color, href: '#/ws/' + p.ws.key + '/m/' + m.key, sub });
-        }
-        return out;
+      const notes = computed(() => {
+        const me = T.session.user ? U.normalizeUser(T.session.user.username) : '';
+        const list = T.db.list('sys.notes').filter((n) => (!n.d.ws || n.d.ws === 'all' || n.d.ws === p.ws.key) && (!n.d.to || !n.d.to.length || n.d.to.includes(me) || T.auth.isSup()));
+        return U.sortBy(list, (n) => (n.d.pinned ? 0 : 1) + '-' + (1e13 - (n.d.at || 0))).slice(0, 6);
       });
+      return { notes, U, T };
+    },
+  };
+
+  C.WorkspaceHome = {
+    props: { ws: Object },
+    template: `
+      <div class="home">
+        <div class="home-hero" :style="{'--c': ws.color}">
+          <div class="grow">
+            <div class="hello">{{ greet }}، {{ firstName }} 👋</div>
+            <div class="muted">{{ ws.icon }} {{ ws.name }} — {{ U.fmtDate(U.today(), true) }}</div>
+          </div>
+          <a v-if="T.auth.isAdmin()" class="btn sm ghost" :href="'#/ws/mgr/p/page.settings?tab=ws&key=' + ws.key">⚙️ تخصيص الواجهة</a>
+        </div>
+        <ManagerOverview v-if="isMgr"></ManagerOverview>
+        <ClockCard v-if="showClock" :shop="ws.key" compact style="margin-bottom:1rem"></ClockCard>
+        <div v-if="isMgr" class="section-title">🗂️ الأقسام</div>
+        <div :class="isMgr ? 'sections' : 'tiles'">
+          <a v-for="t in tiles" :key="t.key" :class="isMgr ? 'section-card' : 'tile'" :style="{'--c': t.color}" :href="t.href">
+            <span class="ic">{{ t.icon }}</span>
+            <span class="txt"><span class="nm">{{ t.name }}</span><span v-if="t.sub" class="sub">{{ t.sub }}</span></span>
+          </a>
+        </div>
+        <div class="home-bottom">
+          <NotesPanel :ws="ws"></NotesPanel>
+          <div class="card home-panel chat-card"><ChatPanel embed :room="T.chat.unread(ws.key) ? ws.key : 'all'"></ChatPanel></div>
+        </div>
+      </div>`,
+    setup(p) {
+      const tiles = useTiles(() => p.ws);
+      const isMgr = computed(() => p.ws.key === 'mgr' || (p.ws.items || []).includes('page.dashboard'));
       const showClock = computed(() => (p.ws.items || []).includes('att.days') && T.session.user && T.session.user.role !== 'admin');
-      const notes = computed(() => U.sortBy(T.db.list('sys.notes').filter((n) => n.d.pinned && (!n.d.ws || n.d.ws === p.ws.key || n.d.ws === 'all')), (n) => -(n.d.at || 0)).slice(0, 3));
-      return { tiles, showClock, notes, U, T };
+      const firstName = computed(() => String((T.session.user && T.session.user.name) || '').split(' ')[0]);
+      return { tiles, isMgr, showClock, firstName, greet: greet(), U, T };
+    },
+  };
+
+  /** نظرة عامة للمدير: أرقام اليوم والشهر، إجراءات سريعة، تنبيهات */
+  C.ManagerOverview = {
+    template: `
+      <div class="mgr-overview">
+        <div class="quick-actions">
+          <a class="qa" href="#/ws/mgr/p/page.reports"><span>📄</span>تقرير الشهر</a>
+          <a class="qa" href="#/ws/mgr/p/page.dashboard"><span>📊</span>لوحة المعلومات</a>
+          <a v-if="T.mod('mgr.invoices')" class="qa" href="#/ws/mgr/m/mgr.invoices"><span>📑</span>فاتورة شراء</a>
+          <a class="qa" href="#/ws/mgr/p/page.notes"><span>📢</span>إعلان للموظفين</a>
+          <a v-if="T.auth.isAdmin()" class="qa" href="#/ws/mgr/p/page.users"><span>👥</span>المستخدمون</a>
+          <a class="qa" href="#/ws/mgr/p/page.hours"><span>🕘</span>ساعات العمل</a>
+        </div>
+        <div class="kpi-row">
+          <div v-for="k in kpis" :key="k.label" class="kpi" :style="{'--c': k.color}">
+            <div class="l">{{ k.icon }} {{ k.label }}</div>
+            <div class="v num">{{ k.today }}</div>
+            <div class="s">اليوم • الشهر: <b class="num">{{ k.month }}</b></div>
+            <div v-if="k.todayX" class="s">📦 اليوم {{ k.todayX }} • الشهر {{ k.monthX }}</div>
+          </div>
+          <div class="kpi" style="--c:#0e7490">
+            <div class="l">🟢 في الدوام الآن</div>
+            <div class="v num">{{ onShift.length }}</div>
+            <div class="s ellipsis">{{ onShift.length ? onShift.map(x => x.staff.name.split(' ')[0]).join('، ') : 'لا أحد حالياً' }}</div>
+          </div>
+        </div>
+        <div v-if="alerts.length" class="card alerts-card">
+          <div v-for="(a, i) in alerts" :key="i" class="alert-item">
+            <span class="badge" :class="a.type">{{ a.type==='bad' ? '!' : a.type==='warn' ? '⚠' : 'ℹ' }}</span>
+            <div class="grow"><div class="bold small">{{ a.title }}</div><div class="muted tiny">{{ a.text }}</div></div>
+            <a v-if="a.href" class="btn sm ghost" :href="a.href">عرض</a>
+          </div>
+        </div>
+      </div>`,
+    setup() {
+      const today = U.today();
+      const ym = U.thisMonth();
+      const DEFS = [
+        { label: 'دخل محل DXN', icon: '🏪', color: '#b4232b', m: 'dxn.cash', f: 'total' },
+        { label: 'مبيعات الأعشاب', icon: '🌿', color: '#3f7d20', m: 'herbs.sales', f: 'amount', x: { f: 'count', suffix: ' منتج' } },
+        { label: 'حالات الحجامة', icon: '🩸', color: '#9f1239', m: 'herbs.cupping', f: '__count', count: true },
+      ];
+      const kpis = computed(() => {
+        void T.db.ver.__all;
+        return DEFS.filter((d) => T.mod(d.m)).map((d) => {
+          const fmt = (v) => (d.count ? U.fmtNum(v, 0) : U.fmtMoney(v, true));
+          const x = (p, key) => (d.x ? U.fmtNum(T.calc.sumOf(d.m, d.x.f, p, key), 0) + d.x.suffix : '');
+          return Object.assign({}, d, { today: fmt(T.calc.sumOf(d.m, d.f, 'day', today)), month: fmt(T.calc.sumOf(d.m, d.f, 'month', ym)), todayX: x('day', today), monthX: x('month', ym) });
+        });
+      });
+      const onShift = computed(() => T.att.onShiftNow());
+      const alerts = computed(() => T.mgrAlerts ? T.mgrAlerts(ym).slice(0, 4) : []);
+      return { kpis, onShift, alerts, T };
     },
   };
 
@@ -216,6 +311,10 @@
   };
 
   // ======================== سجل القيود ========================
+  // ثلاثة أشكال: جدول تكتب فيه مباشرة (كمبيوتر)، بطاقات مجمعة حسب اليوم (هاتف)، أو جدول عادي
+  const isCalcF = (f) => f.type === 'formula' || f.type === 'agg';
+  const noInline = (f) => isCalcF(f) || ['staff', 'product', 'items', 'longtext', 'check', 'time', 'month'].includes(f.type);
+  const emptyV = (v) => v == null || v === '';
   C.ListView = {
     props: { mod: Object, ws: Object },
     template: `
@@ -223,40 +322,104 @@
         <ModHead :mod="mod"></ModHead>
         <div class="toolbar">
           <PeriodNav v-model="key" :period="period"></PeriodNav>
-          <span class="search"><input class="input" v-model="q" placeholder="بحث…" style="width:180px"></span>
-          <button v-if="T.auth.can('add', mod)" class="btn primary" @click="add">➕ إضافة</button>
+          <span class="search"><input class="input" v-model="q" placeholder="بحث…" style="width:170px"></span>
+          <button v-if="canAdd" class="btn primary" @click="add">➕ {{ sheet ? 'إضافة بنموذج' : 'إضافة' }}</button>
           <span class="right"></span>
-          <ExportButtons :build="build" :name="mod.name + ' ' + periodLabel"></ExportButtons>
+          <ExportButtons :build="build" :name="(mod.printTitle || mod.name) + ' ' + periodLabel"></ExportButtons>
         </div>
-        <div v-if="!rows.length" class="card empty"><div class="big">{{ mod.icon }}</div>لا توجد قيود في {{ periodLabel }}<br><button v-if="T.auth.can('add', mod)" class="btn primary" style="margin-top:.8rem" @click="add">➕ إضافة أول قيد</button></div>
-        <div v-else class="table-wrap">
-          <table class="grid">
+        <div class="stat-strip">
+          <span class="stat"><b class="num">{{ count }}</b> {{ unit }}</span>
+          <span v-for="f in totalCols" :key="f.key" class="stat"><span class="muted">{{ f.label }}:</span> <b class="num">{{ fmtTotal(f, totals[f.key]) }}</b></span>
+          <span v-if="sheet" class="muted small hint-inline">✏️ اكتب مباشرة في الجدول — يحفظ تلقائياً، والسطر الأخير لإضافة {{ unit }} جديدة</span>
+        </div>
+
+        <!-- جدول للكتابة المباشرة (مثل الإكسل) -->
+        <div v-if="sheet" class="table-wrap">
+          <table class="grid sheet">
             <thead><tr>
-              <th>التاريخ</th><th>اليوم</th>
-              <th v-for="f in cols" :key="f.key" :title="f.formula || f.help || ''">{{ f.label }}</th>
-              <th style="width:40px"></th>
+              <th style="width:28px">#</th><th style="width:118px">التاريخ</th><th style="width:54px">اليوم</th>
+              <th v-for="f in cols" :key="f.key" :style="f.width ? {minWidth: f.width + 'px'} : null" :title="f.help || f.formula || ''">{{ f.label }}<span v-if="f.required" class="req">*</span><span v-if="isCalc(f)" class="h2">تلقائي</span></th>
+              <th class="no-print" style="width:64px"></th>
             </tr></thead>
             <tbody>
-              <template v-for="g in groups" :key="g.key">
-                <tr v-if="g.label" class="group-row"><td :colspan="cols.length + 3">{{ g.label }} <span class="muted small">({{ g.rows.length }})</span></td></tr>
-                <tr v-for="r in g.rows" :key="r.id" class="clickable" :class="{today: r.date === today}" @click="edit(r)">
-                  <td class="daycell num">{{ U.fmtDate(r.date) }}</td>
-                  <td class="daycell">{{ U.dayName(r.date) }}</td>
-                  <td v-for="f in cols" :key="f.key" :class="{l: f.type==='text' || f.type==='longtext' || f.type==='product', calc: f.type==='formula'}"><span :class="hl(f, r.vals[f.key])">{{ T.fmtVal(f, r.vals[f.key]) }}</span></td>
-                  <td><span class="muted">✏️</span></td>
-                </tr>
-                <tr v-if="g.label && g.totals" class="sub-total">
-                  <td colspan="2">مجموع {{ g.label }}</td>
-                  <td v-for="f in cols" :key="f.key" class="num">{{ f.total ? U.fmtMoney(g.totals[f.key]) : '' }}</td><td></td>
-                </tr>
-              </template>
+              <tr v-for="(r, i) in rows" :key="r.id" :class="{today: r.date === today, band: r.band}">
+                <td class="muted tiny">{{ i + 1 }}</td>
+                <td><CellInput type="date" :model-value="r.date" :disabled="!canEdit(r)" @commit="v => setDate(r, v)"></CellInput></td>
+                <td class="daycell">{{ U.dayName(r.date) }}</td>
+                <td v-for="f in cols" :key="f.key" :class="{calc: isCalc(f), missing: f.required && empty(r.vals[f.key]) && !r.rec.d.cases}">
+                  <span v-if="noInline(f)" :class="['num', hl(f, r.vals[f.key])]">{{ T.fmtVal(f, r.vals[f.key]) }}</span>
+                  <CellInput v-else :type="f.type" :options="f.options" :list="listId(f)" :model-value="r.rec.d[f.key]" :placeholder="legacyPh(r, f)" :disabled="!canEdit(r)" @commit="v => setField(r, f, v)"></CellInput>
+                </td>
+                <td class="no-print nowrap"><button class="btn sm ghost icon" title="فتح بالنموذج" @click="edit(r)">✏️</button><button v-if="canDel(r)" class="btn sm ghost icon" title="حذف السطر" @click="del(r)">🗑️</button></td>
+              </tr>
+              <tr v-if="canAdd" ref="newRow" class="new-row no-print" @focusout="newOut">
+                <td class="muted">＋</td>
+                <td><CellInput type="date" :model-value="newDate" @commit="setNewDate"></CellInput></td>
+                <td class="daycell">{{ U.dayName(newDate) }}</td>
+                <td v-for="(f, j) in cols" :key="f.key">
+                  <span v-if="noInline(f)" class="num muted">{{ draft ? T.fmtVal(f, draftVals[f.key]) : '' }}</span>
+                  <CellInput v-else :type="f.type" :options="f.options" :list="listId(f)" :model-value="draft ? draft.d[f.key] : null" :placeholder="j === firstInput && !draft ? 'اكتب هنا لإضافة ' + unit + ' جديدة…' : ''" @commit="v => setNew(f, v)"></CellInput>
+                </td>
+                <td></td>
+              </tr>
             </tbody>
             <tfoot v-if="hasTotals"><tr>
-              <td colspan="2">المجموع ({{ rows.length }})</td>
-              <td v-for="f in cols" :key="f.key" class="num">{{ f.total ? U.fmtMoney(totals[f.key]) : '' }}</td><td></td>
+              <td colspan="3">المجموع ({{ count }} {{ unit }})</td>
+              <td v-for="f in cols" :key="f.key" class="num">{{ f.total ? fmtTotal(f, totals[f.key]) : '' }}</td><td class="no-print"></td>
             </tr></tfoot>
           </table>
+          <datalist v-for="f in sugFields" :key="f.key" :id="listId(f)"><option v-for="o in sugs(f)" :key="o" :value="o"></option></datalist>
         </div>
+
+        <!-- بطاقات للهاتف -->
+        <div v-else-if="cards">
+          <div v-if="!rows.length" class="card empty"><div class="big">{{ mod.icon }}</div>لا توجد قيود في {{ periodLabel }}<br><button v-if="canAdd" class="btn primary" style="margin-top:.8rem" @click="add">➕ إضافة</button></div>
+          <template v-for="g in dayGroups" :key="g.date">
+            <div class="day-head"><span class="bold">{{ U.dayName(g.date) }} {{ U.fmtDate(g.date) }}</span><span class="muted small">{{ g.n }} {{ unit }}<template v-if="mainTotal"> • {{ U.fmtMoney(g.total, true) }}</template></span></div>
+            <div v-for="r in g.rows" :key="r.id" class="rec-card" @click="edit(r)">
+              <div class="row nowrap"><span class="bold grow ellipsis">{{ title(r) }}</span><span v-if="mainTotal && !empty(r.vals[mainTotal.key])" class="num bold">{{ T.fmtVal(mainTotal, r.vals[mainTotal.key]) }}</span></div>
+              <div class="rec-meta">
+                <template v-for="f in metaCols" :key="f.key"><span v-if="!empty(r.vals[f.key])"><span class="muted">{{ f.label }}:</span>
+                  <a v-if="f.type==='phone'" class="num" :href="'tel:' + r.vals[f.key]" @click.stop>{{ r.vals[f.key] }} 📞</a>
+                  <b v-else :class="hl(f, r.vals[f.key])">{{ T.fmtVal(f, r.vals[f.key]) }}</b></span></template>
+              </div>
+            </div>
+          </template>
+          <button v-if="canAdd" class="fab" @click="add" :title="'إضافة ' + unit">＋</button>
+        </div>
+
+        <!-- جدول عادي -->
+        <template v-else>
+          <div v-if="!rows.length" class="card empty"><div class="big">{{ mod.icon }}</div>لا توجد قيود في {{ periodLabel }}<br><button v-if="canAdd" class="btn primary" style="margin-top:.8rem" @click="add">➕ إضافة أول قيد</button></div>
+          <div v-else class="table-wrap">
+            <table class="grid">
+              <thead><tr>
+                <th>التاريخ</th><th>اليوم</th>
+                <th v-for="f in cols" :key="f.key" :title="f.formula || f.help || ''">{{ f.label }}</th>
+                <th style="width:40px"></th>
+              </tr></thead>
+              <tbody>
+                <template v-for="g in groups" :key="g.key">
+                  <tr v-if="g.label" class="group-row"><td :colspan="cols.length + 3">{{ g.label }} <span class="muted small">({{ g.rows.length }})</span></td></tr>
+                  <tr v-for="r in g.rows" :key="r.id" class="clickable" :class="{today: r.date === today}" @click="edit(r)">
+                    <td class="daycell num">{{ U.fmtDate(r.date) }}</td>
+                    <td class="daycell">{{ U.dayName(r.date) }}</td>
+                    <td v-for="f in cols" :key="f.key" :class="{l: ['text', 'longtext', 'product'].includes(f.type), calc: f.type==='formula'}"><span :class="hl(f, r.vals[f.key])">{{ T.fmtVal(f, r.vals[f.key]) }}</span></td>
+                    <td><span class="muted">✏️</span></td>
+                  </tr>
+                  <tr v-if="g.label && g.totals" class="sub-total">
+                    <td colspan="2">مجموع {{ g.label }}</td>
+                    <td v-for="f in cols" :key="f.key" class="num">{{ f.total ? fmtTotal(f, g.totals[f.key]) : '' }}</td><td></td>
+                  </tr>
+                </template>
+              </tbody>
+              <tfoot v-if="hasTotals"><tr>
+                <td colspan="2">المجموع ({{ count }})</td>
+                <td v-for="f in cols" :key="f.key" class="num">{{ f.total ? fmtTotal(f, totals[f.key]) : '' }}</td><td></td>
+              </tr></tfoot>
+            </table>
+          </div>
+        </template>
         <div v-if="consts.length && T.auth.isAdmin()" class="muted tiny" style="margin-top:.5rem">الثوابت المستخدمة: <span v-for="c in consts" :key="c.k" class="badge" style="margin-inline-end:.3rem">{{ c.label }} = {{ c.v }}</span></div>
         <RecordForm v-if="editing" :mod="mod" :rec="editing.rec" :date="editing.date" @close="editing=null"></RecordForm>
       </div>`,
@@ -267,12 +430,30 @@
       const q = ref('');
       const today = U.today();
       const editing = ref(null);
+      const user = () => T.session.user.username;
       const cols = computed(() => visibleFields(p.mod).filter((f) => f.key !== 'date'));
+      const sheet = computed(() => !!p.mod.inline && !isNarrow.value);
+      const cards = computed(() => isNarrow.value);
+      const unit = computed(() => p.mod.countLabel || 'قيد');
       const periodLabel = computed(() => (period.value === 'year' ? 'سنة ' + key.value : U.monthLabel(key.value)));
+      const canAdd = computed(() => T.auth.can('add', p.mod));
+      const canEdit = (r) => T.auth.can('edit', p.mod, r.rec);
+      const canDel = (r) => T.auth.can('delete', p.mod, r.rec);
+
+      // سطر الإدخال الجديد: يبقى «مسودة» في مكانه حتى يخرج المستخدم منه
+      const draftId = ref(null);
+      const draft = computed(() => (draftId.value ? T.db.get(draftId.value) || null : null));
+      const draftVals = computed(() => (draft.value ? T.calc.row(p.mod, draft.value.d) : {}));
+      const newDate = ref(period.value === 'month' && key.value !== U.thisMonth() ? key.value + '-01' : today);
+      watch(key, (k) => { if (period.value === 'month') newDate.value = k === U.thisMonth() ? today : k + '-01'; });
+
       const rows = computed(() => {
-        let r = T.calc.listRows(p.mod, period.value, key.value);
+        let r = T.calc.listRows(p.mod, period.value, key.value).filter((x) => x.id !== draftId.value);
         if (q.value) r = r.filter((x) => U.textMatch(cols.value.map((f) => fmtVal(f, x.vals[f.key])).join(' '), q.value));
-        return U.sortBy(r, (x) => (x.date || '') + (x.rec.d._ts || 0));
+        r = U.sortBy(r, (x) => (x.date || '') + String(x.rec.d._ts || 0).padStart(14, '0'));
+        let band = false, last = null;
+        for (const x of r) { if (x.date !== last) { band = !band; last = x.date; } x.band = band; }
+        return r;
       });
       const groups = computed(() => {
         const gb = p.mod.groupBy;
@@ -290,29 +471,121 @@
         out.forEach((g) => (g.totals = T.calc.totals(p.mod, g.rows)));
         return out;
       });
+      const nOf = (r) => U.toNum(r.rec.d.cases) || 1;
+      const count = computed(() => (p.mod.countLabel ? U.sum(rows.value, nOf) : rows.value.length));
       const totals = computed(() => T.calc.totals(p.mod, rows.value));
       const hasTotals = computed(() => cols.value.some((f) => f.total));
+      const totalCols = computed(() => cols.value.filter((f) => f.total));
+      const fmtTotal = (f, v) => (f.type === 'int' ? U.fmtNum(v || 0, 0) : f.type === 'number' ? U.fmtNum(v || 0, 3) : U.fmtMoney(v));
+      const mainTotal = computed(() => cols.value.find((f) => f.total && ['money', 'formula'].includes(f.type)) || null);
+      const titleField = computed(() => cols.value.find((f) => ['text', 'product', 'staff'].includes(f.type) && !f.hidden) || null);
+      const metaCols = computed(() => cols.value.filter((f) => f !== mainTotal.value && f !== titleField.value));
+      const title = (r) => {
+        const f = titleField.value;
+        const v = f ? fmtVal(f, r.vals[f.key]) : '';
+        if (v) return v;
+        if (r.rec.d.cases) return 'سجل يومي قديم — ' + r.rec.d.cases + ' ' + unit.value;
+        return p.mod.name;
+      };
+      const dayGroups = computed(() => {
+        const out = [];
+        for (const r of rows.value.slice().reverse()) {
+          let g = out[out.length - 1];
+          if (!g || g.date !== r.date) out.push((g = { date: r.date, rows: [], n: 0, total: 0 }));
+          g.rows.push(r);
+          g.n += p.mod.countLabel ? nOf(r) : 1;
+          if (mainTotal.value) g.total += U.toNum(r.vals[mainTotal.value.key]) || 0;
+        }
+        return out;
+      });
+      const firstInput = computed(() => cols.value.findIndex((f) => !noInline(f)));
+      const sugFields = computed(() => cols.value.filter((f) => !noInline(f) && f.type !== 'select' && (f.suggest || f.autofill)));
+      const listId = (f) => (sugFields.value.includes(f) ? 'ls-' + p.mod.key.replace(/\W/g, '') + '-' + f.key : null);
+      const sugs = (f) => T.calc.suggestions(p.mod, f);
+      const legacyPh = (r, f) => (titleField.value === f && r.rec.d.cases && emptyV(r.rec.d[f.key]) ? 'سجل يومي قديم — ' + r.rec.d.cases + ' ' + unit.value : '');
+
+      const withAutofill = (d, f, exceptId) => {
+        if (!f.autofill || emptyV(d[f.key])) return 0;
+        const src = T.calc.findPrevious(p.mod, f.key, d[f.key], exceptId);
+        if (!src) return 0;
+        let n = 0;
+        for (const k of f.autofill) if (emptyV(d[k]) && !emptyV(src.d[k])) { d[k] = src.d[k]; n++; }
+        if (n) T.toast('✨ تم ملء بيانات «' + d[f.key] + '» من زيارة سابقة', 'info', 2500);
+        return n;
+      };
+      const setField = (r, f, v) => {
+        const cur = T.db.get(r.id);
+        if (!cur) return;
+        const d = Object.assign({}, cur.d);
+        if (emptyV(v)) delete d[f.key]; else d[f.key] = v;
+        withAutofill(d, f, r.id);
+        T.db.put(p.mod.key, r.id, d, user());
+      };
+      const okDate = (date) => {
+        if (!T.auth.can('edit', p.mod, { d: { date } })) { T.toast(T.auth.lockReason(p.mod), 'warn', 4000); return false; }
+        return true;
+      };
+      const setDate = (r, v) => {
+        if (!v) return T.toast('التاريخ مطلوب', 'warn');
+        if (!okDate(v)) return;
+        const cur = T.db.get(r.id);
+        if (cur) T.db.put(p.mod.key, r.id, Object.assign({}, cur.d, { date: v }), user());
+      };
+      const setNew = (f, v) => {
+        if (!draftId.value) {
+          if (emptyV(v)) return;
+          if (!okDate(newDate.value)) return;
+          const d = { date: newDate.value, _ts: Date.now(), [f.key]: v };
+          for (const x of p.mod.fields) if (x.default != null && d[x.key] == null) d[x.key] = x.default;
+          withAutofill(d, f, null);
+          const id = p.mod.key + ':' + U.uid();
+          T.db.put(p.mod.key, id, d, user());
+          draftId.value = id;
+          return;
+        }
+        setField({ id: draftId.value }, f, v);
+      };
+      const setNewDate = (v) => {
+        if (!v) return;
+        newDate.value = v;
+        if (draftId.value) setDate({ id: draftId.value }, v);
+      };
+      const newRow = ref(null);
+      const newOut = () => setTimeout(() => {
+        if (newRow.value && newRow.value.contains(document.activeElement)) return;
+        draftId.value = null; // ينتقل السطر إلى مكانه في الجدول ويظهر سطر جديد فارغ
+      }, 0);
+      const del = async (r) => {
+        if (!(await T.confirm('حذف هذا السطر نهائياً؟', { danger: true, okText: 'حذف' }))) return;
+        T.db.remove(r.id, user());
+        T.toast('تم الحذف');
+      };
       const add = () => (editing.value = { rec: null, date: period.value === 'month' && key.value !== U.thisMonth() ? key.value + '-01' : today });
       const edit = (r) => (editing.value = { rec: r.rec });
       const consts = computed(() => Object.entries(p.mod.constants || {}).map(([k, v]) => ({ k, v, label: (p.mod.constLabels || {})[k] || k })));
       const sheetOf = (title, list, sub) => {
         const t = T.calc.totals(p.mod, list);
+        const n = p.mod.countLabel ? U.sum(list, nOf) : list.length;
         return {
           title, subtitle: sub, sheetName: title,
           columns: [{ label: 'التاريخ', type: 'date' }, { label: 'اليوم' }].concat(cols.value.map((f) => ({ label: f.label, type: expType(f), width: f.width }))),
-          rows: list.map((r) => [r.date, U.dayName(r.date)].concat(cols.value.map((f) => expVal(f, r.vals[f.key])))),
-          totals: hasTotals.value ? ['المجموع', ''].concat(cols.value.map((f) => (f.total ? t[f.key] : null))) : null,
+          rows: list.map((r) => [r.date, U.dayName(r.date)].concat(cols.value.map((f) => (titleField.value === f && emptyV(r.vals[f.key]) && r.rec.d.cases ? title2(r) : expVal(f, r.vals[f.key]))))),
+          totals: hasTotals.value ? ['المجموع', n + ' ' + unit.value].concat(cols.value.map((f) => (f.total ? t[f.key] : null))) : null,
         };
       };
+      const title2 = (r) => 'سجل يومي قديم — ' + r.rec.d.cases + ' ' + unit.value;
       const build = () => {
+        const name = p.mod.printTitle || p.mod.name;
         if (p.mod.groupBy && groups.value.length > 1) {
-          const sheets = groups.value.map((g) => sheetOf(g.label, g.rows, p.mod.name + ' — ' + periodLabel.value));
-          sheets.unshift(sheetOf(p.mod.name, rows.value, periodLabel.value + ' — كل القيود'));
+          const sheets = groups.value.map((g) => sheetOf(g.label, g.rows, name + ' — ' + periodLabel.value));
+          sheets.unshift(sheetOf(name, rows.value, periodLabel.value + ' — كل القيود'));
           return sheets;
         }
-        return sheetOf(p.mod.name, rows.value, periodLabel.value);
+        return sheetOf(name, rows.value, (period.value === 'month' ? 'لشهر ' : '') + periodLabel.value);
       };
-      return { period, key, q, today, cols, rows, groups, totals, hasTotals, periodLabel, add, edit, editing, build, consts, hl: hlClass, U, T };
+      return { period, key, q, today, cols, rows, groups, totals, hasTotals, totalCols, count, unit, fmtTotal, periodLabel, add, edit, editing, build, consts,
+        sheet, cards, canAdd, canEdit, canDel, draft, draftVals, newDate, newRow, newOut, setNew, setNewDate, setField, setDate, del, firstInput,
+        sugFields, listId, sugs, legacyPh, dayGroups, mainTotal, metaCols, title, isCalc: isCalcF, noInline, empty: emptyV, hl: hlClass, U, T };
     },
   };
 

@@ -12,8 +12,9 @@
 | 📴 **بدون إنترنت** | العمل والحفظ مستمر، والرفع تلقائي عند عودة الاتصال |
 | ⚙️ **تخصيص كامل** | الصفحات، الحقول، المعادلات، الصلاحيات، الواجهات، الفترات، الألوان… من داخل النظام |
 | 🖨️ **طباعة وتصدير** | كل جدول: طباعة / PDF / Excel |
+| 💬 **الدردشة** | في كل الواجهات، بغرف لكل محل، مع صور وفيديو (تحفظ في Google Drive) |
 
-الدخول الافتراضي للمدير: **`DADER`** / **`123456`** (غيّرها بعد أول دخول).
+الدخول الافتراضي للمدير: **`BADER`** / **`123456`** (غيّرها بعد أول دخول).
 
 ---
 
@@ -21,8 +22,8 @@
 
 ```
 web/            النظام نفسه (HTML/CSS/JS بدون أي بناء) — يُنشر على GitHub Pages
-  js/           util, formula, defaults, db (IndexedDB), backend, core (المزامنة والصلاحيات), export, reports, ui
-  js/views/     الشاشات: الدخول، الصفحات، الحضور، المبيعات، المدير، الإعدادات
+  js/           util, formula, defaults, db (IndexedDB), backend, core (المزامنة والصلاحيات), media (مرفقات الدردشة), export, reports, ui
+  js/views/     الشاشات: الدخول، الصفحات، الحضور، المبيعات، المدير، الإعدادات، الدردشة
   vendor/       Vue 3 (نسخة محلية — يعمل بدون إنترنت)
 server/Code.gs  الخادم (Google Apps Script)
 desktop/        برنامج الويندوز (Electron)
@@ -39,8 +40,10 @@ npx http-server web -p 8080            # أو أي خادم ملفات ثابت�
 node tools/gas-server.js --port 8787   # محاكي خادم Google (اختياري) ← الرابط: http://localhost:8787/exec
 
 # الاختبارات
-node tools/test-server.js                          # بروتوكول الخادم (23 اختباراً)
+node tools/test-server.js                          # بروتوكول الخادم (31 اختباراً)
 node tests/e2e-sync.js                             # 3 أجهزة: محل + مدير + موظف، المزامنة، بدون إنترنت، الصلاحيات
+APP=http://localhost:8080/ node tests/e2e-chat.js  # الدردشة والصور والفيديو بين 3 أجهزة (المحاكي فارغ)
+APP=http://localhost:8080/ node tests/e2e-rename.js # ترقية حساب المدير DADER ← BADER (وضع محلي)
 xvfb-run -a node tests/e2e-desktop.js              # برنامج الويندوز (Electron)
 DATA=initial-data.json node tests/e2e-import.js    # استيراد بيانات حقيقية والتحقق من الأرقام
 
@@ -48,6 +51,6 @@ DATA=initial-data.json node tests/e2e-import.js    # استيراد بيانات
 cd desktop && npm ci && npx electron-builder --win --x64
 ```
 
-**ملاحظات تقنية:** التخزين المحلي IndexedDB مع حفظ مجمّع كل 200ms؛ المزامنة سجل إلحاقي على الخادم مع مؤشرات لكل نطاق (`sys`, `att`, `dxn`, `herbs`, `mgr`) ودمج على مستوى الحقل للتعديلات المتزامنة؛ الصلاحيات تُفرض على الخادم أيضاً؛ المعادلات تُحسب بمحلل آمن بدون `eval`.
+**ملاحظات تقنية:** التخزين المحلي IndexedDB مع حفظ مجمّع كل 200ms؛ المزامنة سجل إلحاقي على الخادم مع مؤشرات لكل نطاق (`sys`, `att`, `chat`, `dxn`, `herbs`, `mgr`) ودمج على مستوى الحقل للتعديلات المتزامنة؛ الصلاحيات تُفرض على الخادم أيضاً؛ المعادلات تُحسب بمحلل آمن بدون `eval`.
 
 > ⚠️ لا ترفع ملفات البيانات الحقيقية (`initial-data*.json`، ملفات Excel) إلى المستودع — هي مستثناة في `.gitignore`.

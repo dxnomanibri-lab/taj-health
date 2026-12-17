@@ -183,6 +183,7 @@
         r.u = Math.max(now, (r.u || 0) + 1);
         r.by = by;
         r.dirty = true;
+        delete r.rejected; // تعديل جديد = محاولة رفع جديدة
       }
       persist(r);
       bump(c);
@@ -204,6 +205,7 @@
       r.u = Math.max(Date.now(), (r.u || 0) + 1);
       r.by = by;
       r.dirty = true;
+      delete r.rejected;
       persist(r);
       bump(r.c);
       ver.__dirty++;
@@ -260,6 +262,14 @@
       if (r.u === u) { r.dirty = false; r.df = []; }
       persist(r);
       ver.__dirty++;
+      ver[r.c] = (ver[r.c] || 0) + 1; // لتحديث علامة «أرسلت ✓» في الواجهة (بدون إعادة حساب كل اللوحات)
+    },
+    /** رفض الخادم للسجل (صلاحية مثلاً) — يظهر للمستخدم */
+    markRejected(id, why) {
+      const r = map.get(id);
+      if (!r) return;
+      r.rejected = why || 'rejected';
+      ver[r.c] = (ver[r.c] || 0) + 1;
     },
     /** عند ربط الجهاز بخادم جديد: كل البيانات المحلية ترفع، ما عدا المستخدمين (يديرهم الخادم) */
     markAllDirty() {
@@ -279,9 +289,11 @@
     },
 
     /** حذف بيانات نطاق معين من هذا الجهاز (مثلاً بيانات المدير من جهاز مشترك) */
-    purgeScope(scope) {
+    purgeScope(scope) { DB.purgeWhere((r) => r.c.split('.')[0] === scope); },
+    /** حذف سجلات (غير المعلقة للرفع) من هذا الجهاز فقط */
+    purgeWhere(fn) {
       for (const [id, r] of Array.from(map.entries())) {
-        if (r.c.split('.')[0] === scope && !r.dirty) {
+        if (fn(r) && !r.dirty) {
           map.delete(id);
           const s = byCol.get(r.c);
           if (s) s.delete(id);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * محاكي خادم Google Apps Script للاختبار المحلي (وللتشغيل على شبكة المحل بدون Google عند الحاجة).
- * يشغّل server/Code.gs كما هو، مع محاكاة SpreadsheetApp و CacheService و LockService و Utilities.
+ * يشغّل server/Code.gs كما هو، مع محاكاة SpreadsheetApp و CacheService و LockService و Utilities و DriveApp (للمرفقات).
  *
  *   node tools/gas-server.js [--port 8787] [--data ./server-data.json]
  *
@@ -136,7 +136,45 @@ const Utilities = {
   DigestAlgorithm: { SHA_256: 'sha256' },
   Charset: { UTF_8: 'utf8' },
   computeDigest(alg, s) { return Array.from(crypto.createHash(alg).update(String(s), 'utf8').digest()).map((b) => (b > 127 ? b - 256 : b)); },
+  // مثل Apps Script: البايتات أرقام موقّعة (-128..127)
+  base64Decode: (s) => Array.from(Buffer.from(String(s), 'base64')).map((b) => (b > 127 ? b - 256 : b)),
+  base64Encode: (bytes) => Buffer.from((typeof bytes === 'string' ? Buffer.from(bytes, 'utf8') : Uint8Array.from(bytes, (b) => b & 255))).toString('base64'),
+  base64EncodeWebSafe: (v) => Buffer.from(typeof v === 'string' ? Buffer.from(v, 'utf8') : Uint8Array.from(v, (b) => b & 255)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
+  newBlob: (bytes, mime, name) => new Blob_(bytes, mime, name),
 };
+class Blob_ {
+  constructor(bytes, mime, name) { this.buf = Buffer.from(Uint8Array.from(bytes || [], (b) => b & 255)); this.mime = mime; this.name = name; }
+  getBytes() { return Array.from(this.buf).map((b) => (b > 127 ? b - 256 : b)); }
+  getContentType() { return this.mime; }
+  getName() { return this.name; }
+}
+// ---------------- محاكاة Google Drive (للمرفقات) — في الذاكرة + مجلد على القرص عند --data ----------------
+const MEDIA_DIR = DATA ? DATA + '.media' : '';
+const drive = { folders: new Map(), files: new Map(), n: 0 };
+const iter = (arr) => { let i = 0; return { hasNext: () => i < arr.length, next: () => arr[i++] }; };
+class DFile {
+  constructor(folder, blob) { this.id = 'f' + ++drive.n; this.folder = folder; this.name = blob.getName(); this.mime = blob.getContentType(); this.trashed = false; this.size = blob.buf.length; if (MEDIA_DIR) { fs.mkdirSync(MEDIA_DIR, { recursive: true }); fs.writeFileSync(path.join(MEDIA_DIR, this.id), blob.buf); } else this.buf = blob.buf; }
+  getId() { return this.id; } getName() { return this.name; } getSize() { return this.size; }
+  setTrashed(t) { this.trashed = !!t; if (t && MEDIA_DIR) { try { fs.unlinkSync(path.join(MEDIA_DIR, this.id)); } catch (e) { /* */ } } return this; }
+  isTrashed() { return this.trashed; }
+  getBlob() { const b = new Blob_([], this.mime, this.name); b.buf = MEDIA_DIR ? fs.readFileSync(path.join(MEDIA_DIR, this.id)) : this.buf; return b; }
+  getParents() { return iter([]); }
+}
+class DFolder {
+  constructor(name) { this.id = 'd' + ++drive.n; this.name = name; this.trashed = false; drive.folders.set(this.id, this); }
+  getId() { return this.id; } getName() { return this.name; } isTrashed() { return this.trashed; } setTrashed(t) { this.trashed = !!t; return this; }
+  createFolder(n) { return new DFolder(n); }
+  createFile(blob) { const f = new DFile(this, blob); drive.files.set(f.id, f); return f; }
+  getFilesByName(n) { return iter(Array.from(drive.files.values()).filter((f) => f.folder === this && f.name === n && !f.trashed)); }
+  getFiles() { return iter(Array.from(drive.files.values()).filter((f) => f.folder === this && !f.trashed)); }
+}
+const DriveApp = {
+  getFolderById(id) { const f = drive.folders.get(id); if (!f) throw new Error('No item with the given ID could be found'); return f; },
+  createFolder(n) { return new DFolder(n); },
+  getFileById() { throw new Error('No item with the given ID could be found'); }, // الملف ليس على Drive في المحاكي ← ينشأ المجلد في الجذر
+  getRootFolder() { return null; },
+};
+const Logger = { log: (...a) => console.log(...a) };
 const ContentService = {
   MimeType: { JSON: 'application/json' },
   createTextOutput: (s) => ({ content: s, setMimeType() { return this; }, getContent() { return this.content; } }),
@@ -146,7 +184,7 @@ const script = new vm.Script(CODE, { filename: 'Code.gs' });
 
 /** كل طلب يعمل في بيئة جديدة مثل Apps Script (المتغيرات العامة لا تبقى بين الطلبات) */
 function run(fn, arg) {
-  const ctx = vm.createContext({ SpreadsheetApp, CacheService, LockService, Utilities, ContentService, console, JSON, Math, Date });
+  const ctx = vm.createContext({ SpreadsheetApp, CacheService, LockService, Utilities, ContentService, DriveApp, Logger, console, JSON, Math, Date });
   script.runInContext(ctx);
   try { return ctx[fn](arg); } finally { locked = false; }
 }
@@ -186,4 +224,4 @@ if (require.main === module) {
   process.on('SIGINT', () => { ss._dirty = true; save(); process.exit(0); });
   process.on('SIGTERM', () => { ss._dirty = true; save(); process.exit(0); });
 }
-module.exports = { server, run, getSS: () => ss };
+module.exports = { server, run, getSS: () => ss, drive };

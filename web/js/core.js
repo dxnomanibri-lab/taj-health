@@ -4,7 +4,7 @@
   const T = (window.T = window.T || {});
   const { reactive, computed, watch } = Vue;
   const U = T.U, F = T.F, db = T.db;
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
   T.APP_VERSION = APP_VERSION;
 
   // ============================== إعدادات هذا الجهاز ==============================
@@ -23,9 +23,19 @@
     let d = {};
     try { d = JSON.parse(localStorage.getItem('taj_device') || '{}'); } catch (e) { d = {}; }
     const out = Object.assign({}, deviceDefaults, d);
+    const used = !!d.id;
     if (!out.id) out.id = U.uid('dev');
-    // رابط الخادم من config.js له الأولوية إذا لم يحدد الجهاز رابطاً خاصاً
-    if (!d.serverUrl && deviceDefaults.serverUrl) out.serverUrl = deviceDefaults.serverUrl;
+    // رابط الخادم الثابت في config.js: يُطبق تلقائياً على كل جهاز بدون أي إعداد
+    const cfgUrl = deviceDefaults.serverUrl;
+    if (cfgUrl) {
+      if (!d.serverUrl) {
+        out.serverUrl = cfgUrl;
+        if (used) T._localToRemote = true; // جهاز كان يعمل محلياً: نرفع بياناته للخادم مرة واحدة
+      } else if (d.cfgUrl && d.serverUrl === d.cfgUrl && d.cfgUrl !== cfgUrl) {
+        out.serverUrl = cfgUrl; // تغيّر الرابط في config.js والجهاز كان يتبعه
+      }
+      out.cfgUrl = cfgUrl;
+    }
     return out;
   }
   const device = reactive(loadDevice());
@@ -60,6 +70,9 @@
     return out;
   }
 
+  // صفحات أُلغيت من الواجهات في الإصدار 1.1 (تبقى بياناتها في الأرشيف)
+  const LEGACY_ITEMS = ['dxn.cupping', 'dxn.herbs'];
+  const CFG_V = 2;
   const cfg = computed(() => {
     const gRec = db.get('sys.settings:general');
     const general = mergeDeep(D.general, gRec ? gRec.d : null);
@@ -69,13 +82,20 @@
       const k = r.d.key;
       if (!k) continue;
       if (r.d.removed) { delete modules[k]; continue; }
+      if (modules[k] && (modules[k].v || 0) > (r.d.v || 0)) {
+        // تخصيص قديم لصفحة أُعيد تصميمها: نحتفظ بالصلاحيات والتفعيل فقط
+        for (const x of ['enabled', 'perms', 'lockDays', 'color', 'icon']) if (r.d[x] !== undefined) modules[k][x] = U.clone(r.d[x]);
+        continue;
+      }
       modules[k] = Object.assign({}, modules[k] || { builtin: false, enabled: true, perms: { employee: ['view', 'add', 'edit'], supervisor: ['view', 'add', 'edit', 'delete'] }, constants: {}, constLabels: {} }, U.clone(r.d));
     }
     const wsMap = {};
     D.workspaces.forEach((w, i) => (wsMap[w.key] = Object.assign({ order: i }, U.clone(w))));
     for (const r of db.list('sys.workspaces')) {
       if (!r.d.key) continue;
-      wsMap[r.d.key] = Object.assign({}, wsMap[r.d.key] || {}, U.clone(r.d));
+      const w = U.clone(r.d);
+      if (!(w.v >= CFG_V) && Array.isArray(w.items)) w.items = w.items.filter((k) => !LEGACY_ITEMS.includes(k));
+      wsMap[r.d.key] = Object.assign({}, wsMap[r.d.key] || {}, w);
     }
     const workspaces = Object.values(wsMap).filter((w) => !w.removed).sort((a, b) => (a.order || 0) - (b.order || 0));
     const dRec = db.get('sys.settings:dashboard');
@@ -90,12 +110,12 @@
   T.ws = (k) => cfg.value.workspaces.find((w) => w.key === k);
 
   T.saveSetting = (id, data) => db.put(id.split(':')[0], id, data, T.session.user && T.session.user.username);
-  T.saveModule = (m) => db.put('sys.modules', 'sys.modules:' + m.key, U.clone(m), T.session.user && T.session.user.username);
+  T.saveModule = (m) => db.put('sys.modules', 'sys.modules:' + m.key, Object.assign(U.clone(m), { v: Math.max(m.v || 0, (D.modules[m.key] || {}).v || 0) }), T.session.user && T.session.user.username);
   T.resetModule = (k) => {
     const r = db.get('sys.modules:' + k);
     if (r) db.remove(r.id, T.session.user && T.session.user.username);
   };
-  T.saveWorkspace = (w) => db.put('sys.workspaces', 'sys.workspaces:' + w.key, U.clone(w), T.session.user && T.session.user.username);
+  T.saveWorkspace = (w) => db.put('sys.workspaces', 'sys.workspaces:' + w.key, Object.assign(U.clone(w), { v: CFG_V }), T.session.user && T.session.user.username);
 
   // ============================== التنبيهات والحوارات ==============================
   const ui = reactive({ toasts: [], dialog: null, busy: 0 });
@@ -121,6 +141,12 @@
 
   function hasMgr(u) { return u && (u.role === 'admin' || (u.ws || []).includes('mgr')); }
 
+  // حساب المدير الافتراضي BADER (كان DADER خطأً في الإصدار 1.0 — يعاد تسميته تلقائياً مع الإبقاء على كلمة المرور)
+  T.ADMIN_KEY = 'bader';
+  T.RENAMED_USERS = { dader: 'bader' };
+  /** المفتاح الحالي لمستخدم (السجلات القديمة قد تحمل الاسم السابق) */
+  const userKey = (k) => { k = U.normalizeUser(k); return T.RENAMED_USERS[k] || k; };
+
   const auth = {
     isAdmin() { return !!(session.user && session.user.role === 'admin'); },
     isSup() { return !!(session.user && (session.user.role === 'admin' || session.user.role === 'supervisor')); },
@@ -133,13 +159,15 @@
     staff() {
       return db.list('sys.staff').map((r) => Object.assign({ id: r.id }, r.d)).filter((s) => s.username);
     },
+    userKey,
     staffName(username) {
       if (!username) return '';
-      const r = db.get('sys.staff:' + U.normalizeUser(username));
+      const r = db.get('sys.staff:' + U.normalizeUser(username)) || db.get('sys.staff:' + userKey(username));
       return r ? r.d.name || r.d.username : username;
     },
     tokenFor(username) {
-      const t = readLS(LS_TOKENS, {})[U.normalizeUser(username)];
+      const toks = readLS(LS_TOKENS, {});
+      const t = toks[U.normalizeUser(username)] || toks[userKey(username)];
       return t && t.token;
     },
     /** التوكن المستخدم للمزامنة: توكن المستخدم الحالي، أو آخر توكن صالح على الجهاز */
@@ -166,30 +194,35 @@
       if (!username || !password) throw new T.ApiError('invalid', 'أدخل اسم المستخدم وكلمة المرور');
       const key = U.normalizeUser(username);
       const be = T.backend();
-      let res;
+      let res = null;
       try {
         res = await be.login(username, password, device.deviceName || device.id);
       } catch (e) {
-        if (e.code === 'network' && be.kind === 'remote') {
+        // خادم لم يُحدَّث بعد (1.0): حساب BADER ما زال باسمه القديم DADER — ندخل به حتى يُحدَّث الخادم
+        const prev = be.kind === 'remote' && e.code === 'badlogin' && Object.keys(T.RENAMED_USERS).find((o) => T.RENAMED_USERS[o] === key);
+        if (prev) res = await be.login(prev.toUpperCase(), password, device.deviceName || device.id).catch(() => null);
+        if (res) { /* نجح بالاسم القديم */ } else if (e.code === 'network' && be.kind === 'remote') {
           // دخول بدون إنترنت لمن سجل دخوله سابقاً على هذا الجهاز
-          const c = readLS(LS_CRED, {})[key];
+          const creds = readLS(LS_CRED, {});
+          const old = Object.keys(T.RENAMED_USERS).find((o) => T.RENAMED_USERS[o] === key && creds[o]);
+          const c = creds[key] || (old && creds[old]);
           if (c && c.hash === U.hashPassword(password, c.salt, 120)) {
             const staff = db.get('sys.staff:' + key);
             if (staff && staff.d.active === false) throw new T.ApiError('disabled', 'هذا الحساب موقوف');
-            const user = Object.assign({}, c.user, staff ? staff.d : {});
+            const user = Object.assign({}, c.user, staff ? staff.d : {}, creds[key] ? {} : { username: username.toUpperCase() });
             return opts.verifyOnly ? user : auth.startSession(user, true);
           }
           throw new T.ApiError('network', 'لا يوجد اتصال بالإنترنت، ولم يسبق لهذا المستخدم الدخول من هذا الجهاز');
-        }
-        throw e;
+        } else throw e;
       }
       if (be.kind === 'remote') {
+        const rkey = U.normalizeUser(res.user.username) || key; // قد يختلف عن المكتوب (الاسم القديم على خادم قديم)
         const toks = readLS(LS_TOKENS, {});
-        toks[key] = { token: res.token, at: Date.now(), mgr: hasMgr(res.user) };
+        toks[rkey] = { token: res.token, at: Date.now(), mgr: hasMgr(res.user) };
         writeLS(LS_TOKENS, toks);
         const creds = readLS(LS_CRED, {});
         const salt = U.uid();
-        creds[key] = { salt, hash: U.hashPassword(password, salt, 120), user: res.user, at: Date.now() };
+        creds[rkey] = { salt, hash: U.hashPassword(password, salt, 120), user: res.user, at: Date.now() };
         writeLS(LS_CRED, creds);
       }
       if (!opts.verifyOnly) auth.startSession(res.user, false, res.mustChange);
@@ -216,6 +249,8 @@
         try { await T.sync.now('logout'); } catch (e) { /* */ }
         if (tok) { T.backend().logout(tok); auth.dropToken(tok); }
         db.purgeScope('mgr');
+        db.purgeWhere((r) => r.c === 'chat.msg' && r.d && r.d.room === 'mgr');
+        if (T.media) T.media.purgeRoom('mgr');
         const since = db.getMeta('since', {});
         delete since.mgr;
         db.setMeta('since', since);
@@ -334,8 +369,7 @@
           const p = payload.find((y) => y.id === x.id);
           if (x.ok) db.markClean(x.id, p.u, x.rev);
           else {
-            const rr = db.raw(x.id);
-            if (rr) { rr.rejected = x.error || x.code; }
+            db.markRejected(x.id, x.error || x.code);
             sync.rejected.push({ id: x.id, error: x.error });
           }
         }
@@ -415,6 +449,8 @@
       out.items_count = data.items.reduce((s, it) => s + (U.toNum(it.qty) || 0), 0);
       out.items_total = data.items.reduce((s, it) => s + (U.toNum(it.qty) || 0) * (U.toNum(it.price) || 0), 0);
     }
+    // عدد المنتجات المكتوب يدوياً (البيع بالمبلغ فقط أو تسجيل اليوم كاملاً) يغلب على مجموع الأصناف
+    if (mod.layout === 'sales' && data.qty != null && data.qty !== '' && U.toNum(data.qty) != null) out.items_count = U.toNum(data.qty);
     for (const f of mod.fields || []) {
       if (f.type === 'agg' && !ctx.noAgg) {
         const m = ctx.aggs && ctx.aggs[f.key];
@@ -442,6 +478,7 @@
     if (period === 'year') return date.slice(0, 4) === key;
     if (period === 'day') return date === key;
     if (period === 'all') return true;
+    if (period === 'range') { const i = key.indexOf('..'); return date >= key.slice(0, i) && date <= key.slice(i + 2); } // 'من..إلى'
     return date.slice(0, 7) === key;
   };
 
@@ -485,9 +522,53 @@
     return null;
   };
 
+  /** عدد القيود في فترة (السجل اليومي القديم يحمل عدد الحالات في حقل cases) */
+  calc.countOf = function (modKey, period, key) {
+    let n = 0;
+    for (const rec of db.list(modKey)) if (calc.inPeriod(calc.dateOf(rec), period, key)) n += U.toNum(rec.d.cases) || 1;
+    return n;
+  };
+  calc.hasData = function (modKey, period, key) {
+    for (const rec of db.list(modKey)) if (calc.inPeriod(calc.dateOf(rec), period, key)) return true;
+    return false;
+  };
+
+  /** اقتراحات للحقل النصي: الخيارات الثابتة + القيم المستخدمة سابقاً (الأكثر استخداماً أولاً) */
+  const sugCache = new Map();
+  calc.suggestions = function (mod, f) {
+    const v = db.ver[mod.key] || 0;
+    const ck = mod.key + '|' + f.key;
+    const hit = sugCache.get(ck);
+    if (hit && hit.v === v && hit.o === f.options) return hit.list;
+    const cnt = new Map();
+    for (const r of db.list(mod.key)) {
+      const x = r.d[f.key];
+      if (x == null || x === '' || typeof x === 'object') continue;
+      const s = String(x).trim();
+      cnt.set(s, (cnt.get(s) || 0) + 1);
+    }
+    const used = Array.from(cnt.entries()).sort((a, b) => b[1] - a[1]).map((e) => e[0]);
+    const list = Array.from(new Set([...(f.options || []), ...used])).slice(0, 80);
+    sugCache.set(ck, { v, o: f.options, list });
+    return list;
+  };
+
+  /** آخر سجل سابق بنفس القيمة (مثلاً مريض زار سابقاً) */
+  calc.findPrevious = function (mod, key, value, exceptId) {
+    const want = U.normAr(String(value || '').trim());
+    if (!want) return null;
+    let best = null;
+    for (const r of db.list(mod.key)) {
+      if (r.id === exceptId || U.normAr(String(r.d[key] || '').trim()) !== want) continue;
+      if (!best || (r.d.date || '') + (r.d._ts || 0) > (best.d.date || '') + (best.d._ts || 0)) best = r;
+    }
+    return best;
+  };
+
   /** مجموع قيمة (للوحة المعلومات والتقارير) */
   calc.sumOf = function (modKey, field, period, key) {
     if (field === '__hours') return T.att.totalAll(period, key) / 60;
+    if (field === '__count') return calc.countOf(modKey, period, key);
     const mod = T.mod(modKey);
     if (!mod) return 0;
     if (mod.layout === 'daily') {

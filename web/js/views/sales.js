@@ -48,10 +48,20 @@
               </span>
               <span class="num bold" style="min-width:60px;text-align:left">{{ U.fmtMoney((it.qty||0) * (it.price||0)) }}</span>
             </div>
-            <div class="cart-total"><span>المجموع</span><span class="num">{{ U.fmtMoney(total, true) }}</span></div>
-            <label class="field">المبلغ المدفوع فعلياً <span class="hint">اتركه فارغاً ليكون نفس المجموع (للخصم أو البيع بالمبلغ فقط)</span>
-              <input class="input num" inputmode="decimal" v-model="sale.manual" :placeholder="U.fmtMoney(itemsTotal)">
-            </label>
+            <div class="cart-total"><span>المجموع <span class="muted small">({{ U.fmtNum(count) }} منتج)</span></span><span class="num">{{ U.fmtMoney(total, true) }}</span></div>
+            <div class="sale-fields">
+              <label class="field">📦 عدد المنتجات
+                <span class="qty">
+                  <button type="button" class="btn sm icon" @click="stepQty(-1)">−</button>
+                  <input class="input num" inputmode="numeric" v-model="sale.qty" :placeholder="String(itemsCount)" @focus="$event.target.select()">
+                  <button type="button" class="btn sm icon" @click="stepQty(1)">+</button>
+                </span>
+              </label>
+              <label class="field">💵 المبلغ المدفوع فعلياً
+                <input class="input num" inputmode="decimal" v-model="sale.manual" :placeholder="U.fmtMoney(itemsTotal)">
+              </label>
+            </div>
+            <div class="hint" style="margin-top:-.3rem">العدد والمبلغ يُحسبان من الأصناف تلقائياً — أو اكتبهما مباشرة لتسجيل البيع بدون اختيار الأصناف (مثلاً مبيعات اليوم كاملة)</div>
             <div class="row" style="margin:.6rem 0">
               <button v-for="o in payOptions" :key="o" class="chip" :class="{active: sale.pay===o}" @click="sale.pay=o">{{ o }}</button>
             </div>
@@ -62,7 +72,7 @@
             </div>
             <button v-if="edit" class="btn danger sm" style="margin-top:.6rem" @click="removeSale">🗑️ حذف هذه العملية</button>
             <div v-if="last" class="muted small" style="margin-top:.6rem">✓ آخر عملية: {{ U.fmtMoney(last.amount, true) }} — {{ last.items }}</div>
-            <div class="muted small" style="margin-top:.4rem">مبيعات اليوم: <b class="num">{{ U.fmtMoney(todayTotal, true) }}</b> ({{ todayCount }} عملية)</div>
+            <div class="muted small" style="margin-top:.4rem">مبيعات اليوم: <b class="num">{{ U.fmtMoney(todayTotal, true) }}</b> — <b class="num">{{ U.fmtNum(todayItems) }}</b> منتج ({{ todayCount }} عملية)</div>
           </div>
         </div>
 
@@ -72,17 +82,18 @@
             <PeriodNav v-model="ym"></PeriodNav>
             <span class="search"><input class="input" v-model="lq" placeholder="بحث في الأصناف…" style="width:180px"></span>
             <span class="badge info">المجموع: {{ U.fmtMoney(listTotal, true) }}</span>
+            <span class="badge">عدد المنتجات: {{ U.fmtNum(listItems) }}</span>
             <span class="right"></span>
             <ExportButtons :build="buildList" :name="mod.name + ' ' + U.monthLabel(ym)"></ExportButtons>
           </div>
           <div class="table-wrap">
             <table class="grid">
-              <thead><tr><th>اليوم</th><th>التاريخ</th><th>الصنف</th><th>العدد</th><th>المبلغ</th><th>الدفع</th><th>ملاحظات</th><th>بواسطة</th></tr></thead>
+              <thead><tr><th>اليوم</th><th>التاريخ</th><th>الصنف</th><th>عدد المنتجات</th><th>المبلغ</th><th>الدفع</th><th>ملاحظات</th><th>بواسطة</th></tr></thead>
               <tbody>
                 <tr v-for="r in listRows" :key="r.id" class="clickable" @click="openEdit(r.rec)" :class="{today: r.date===today}">
                   <td class="daycell">{{ U.dayName(r.date) }}</td>
                   <td class="num">{{ U.fmtDate(r.date) }}</td>
-                  <td class="l">{{ T.fmtVal({type:'items'}, r.rec.d.items) || '—' }}</td>
+                  <td class="l">{{ T.fmtVal({type:'items'}, r.rec.d.items) || 'بيع بالمبلغ' }}</td>
                   <td class="num">{{ r.vals.items_count || '' }}</td>
                   <td class="num bold">{{ U.fmtMoney(r.vals.amount) }}</td>
                   <td>{{ r.rec.d.pay || '' }}</td>
@@ -91,7 +102,7 @@
                 </tr>
                 <tr v-if="!listRows.length"><td colspan="8" class="empty">لا توجد مبيعات في هذا الشهر</td></tr>
               </tbody>
-              <tfoot><tr><td colspan="3">المجموع ({{ listRows.length }} عملية)</td><td class="num">{{ U.sum(listRows, r => r.vals.items_count) }}</td><td class="num">{{ U.fmtMoney(listTotal) }}</td><td colspan="3"></td></tr></tfoot>
+              <tfoot><tr><td colspan="3">المجموع ({{ listRows.length }} عملية)</td><td class="num">{{ U.fmtNum(listItems) }}</td><td class="num">{{ U.fmtMoney(listTotal) }}</td><td colspan="3"></td></tr></tfoot>
             </table>
           </div>
         </div>
@@ -105,7 +116,7 @@
           </div>
           <div class="table-wrap">
             <table class="grid">
-              <thead><tr><th>التاريخ</th><th>اليوم</th><th>عدد العمليات</th><th>عدد القطع</th><th v-for="o in payOptions" :key="o">{{ o }}</th><th>المجموع</th></tr></thead>
+              <thead><tr><th>التاريخ</th><th>اليوم</th><th>عدد العمليات</th><th>عدد المنتجات</th><th v-for="o in payOptions" :key="o">{{ o }}</th><th>المجموع</th></tr></thead>
               <tbody>
                 <tr v-for="d in dayRows" :key="d.date" :class="{today: d.date===today, future: d.date > today}">
                   <td class="daycell num">{{ +d.date.slice(8) }}/{{ +d.date.slice(5,7) }}</td><td class="daycell">{{ U.dayName(d.date) }}</td>
@@ -119,7 +130,7 @@
           </div>
           <div class="card" style="margin-top:1rem">
             <h3>الأكثر مبيعاً — {{ U.monthLabel(ym) }}</h3>
-            <div v-for="b in best" :key="b.name" class="hbar"><span class="small">{{ b.name }}</span><span><span class="bar" :style="{width: (b.qty / bestMax * 100) + '%', display:'block', '--c':'#f47230'}"></span></span><span class="num small">{{ U.fmtNum(b.qty) }} قطعة</span></div>
+            <div v-for="b in best" :key="b.name" class="hbar"><span class="small">{{ b.name }}</span><span><span class="bar" :style="{width: (b.qty / bestMax * 100) + '%', display:'block', '--c':'#f47230'}"></span></span><span class="num small">{{ U.fmtNum(b.qty) }} منتج</span></div>
             <div v-if="!best.length" class="muted small">لا توجد بيانات أصناف</div>
           </div>
         </div>
@@ -136,7 +147,7 @@
       const low = computed(() => +T.cfg.value.general.lowStock || 0);
       const payField = computed(() => p.mod.fields.find((f) => f.key === 'pay'));
       const payOptions = computed(() => (payField.value && payField.value.options) || ['كاش']);
-      const blank = () => ({ date: U.today(), items: [], pay: (payField.value && payField.value.default) || payOptions.value[0], note: '', manual: '' });
+      const blank = () => ({ date: U.today(), items: [], pay: (payField.value && payField.value.default) || payOptions.value[0], note: '', manual: '', qty: '' });
       const sale = reactive(blank());
 
       const popularity = computed(() => {
@@ -151,6 +162,10 @@
       });
       const itemsTotal = computed(() => U.sum(sale.items, (it) => (U.toNum(it.qty) || 0) * (U.toNum(it.price) || 0)));
       const total = computed(() => (sale.manual !== '' && U.toNum(sale.manual) != null ? U.toNum(sale.manual) : itemsTotal.value));
+      const itemsCount = computed(() => U.sum(sale.items, (it) => U.toNum(it.qty) || 0));
+      const manualQty = computed(() => (sale.qty !== '' && sale.qty != null && U.toNum(sale.qty) != null ? Math.max(0, U.toNum(sale.qty)) : null));
+      const count = computed(() => (manualQty.value != null ? manualQty.value : itemsCount.value));
+      const stepQty = (d) => { sale.qty = String(Math.max(0, count.value + d)); };
       const canSave = computed(() => total.value > 0 || sale.items.length > 0);
 
       const addItem = (prod) => {
@@ -165,11 +180,14 @@
       const save = () => {
         const items = sale.items.filter((it) => (it.name || '').trim() && it.qty > 0).map((it) => ({ pid: it.pid || null, name: it.name.trim(), qty: U.toNum(it.qty), price: U.toNum(it.price) || 0 }));
         const d = { date: sale.date || U.today(), items, amount: U.round(total.value, 3), pay: sale.pay };
+        const itemsQty = U.sum(items, (it) => it.qty || 0);
+        if (manualQty.value != null && (manualQty.value !== itemsQty || !items.length)) d.qty = manualQty.value; // عدد مكتوب يدوياً
         if (sale.note) d.note = sale.note;
         d._ts = edit.value ? edit.value.d._ts || Date.now() : Date.now();
         const id = edit.value ? edit.value.id : p.mod.key + ':' + U.uid();
         T.db.put(p.mod.key, id, d, T.session.user.username);
-        last.value = { amount: d.amount, items: items.map((x) => x.name).join('، ') || 'مبلغ فقط' };
+        const n = d.qty != null ? d.qty : itemsQty;
+        last.value = { amount: d.amount, items: (items.map((x) => x.name).join('، ') || 'بيع بالمبلغ') + (n ? ' — ' + U.fmtNum(n) + ' منتج' : '') };
         T.toast(edit.value ? 'تم حفظ التعديل ✓' : 'تم حفظ البيع ✓ ' + U.fmtMoney(d.amount, true));
         reset();
         if (searchInp.value) searchInp.value.focus();
@@ -177,7 +195,7 @@
       const openEdit = (rec) => {
         if (!T.auth.can('edit', p.mod, rec)) return T.toast(T.auth.lockReason(p.mod), 'warn');
         edit.value = rec;
-        Object.assign(sale, { date: rec.d.date, items: U.clone(rec.d.items || []), pay: rec.d.pay || payOptions.value[0], note: rec.d.note || '', manual: '' });
+        Object.assign(sale, { date: rec.d.date, items: U.clone(rec.d.items || []), pay: rec.d.pay || payOptions.value[0], note: rec.d.note || '', manual: '', qty: rec.d.qty != null ? String(rec.d.qty) : '' });
         const it = U.sum(sale.items, (x) => (x.qty || 0) * (x.price || 0));
         if (Math.abs(it - (rec.d.amount || 0)) > 0.0005) sale.manual = String(rec.d.amount);
         tab.value = 'pos';
@@ -193,9 +211,11 @@
       const todayRows = computed(() => T.db.list(p.mod.key).filter((r) => r.d.date === today));
       const todayTotal = computed(() => U.sum(todayRows.value, (r) => U.toNum(r.d.amount)));
       const todayCount = computed(() => todayRows.value.length);
+      const todayItems = computed(() => U.sum(todayRows.value, (r) => T.calc.row(p.mod, r.d).items_count || 0));
 
       const listRows = computed(() => U.sortBy(T.calc.listRows(p.mod, 'month', ym.value).filter((r) => U.textMatch(T.fmtVal({ type: 'items' }, r.rec.d.items) + ' ' + (r.rec.d.note || ''), lq.value)), (r) => r.date + (r.rec.d._ts || 0)));
       const listTotal = computed(() => U.sum(listRows.value, (r) => U.toNum(r.vals.amount)));
+      const listItems = computed(() => U.sum(listRows.value, (r) => r.vals.items_count || 0));
       const dayRows = computed(() => {
         const map = new Map(U.monthDays(ym.value).map((d) => [d, { date: d, n: 0, items: 0, total: 0, by: {} }]));
         for (const r of T.calc.listRows(p.mod, 'month', ym.value)) {
@@ -216,17 +236,17 @@
 
       const buildList = () => ({
         title: p.mod.name, subtitle: 'الشهر: ' + U.monthLabel(ym.value),
-        columns: [{ label: 'اليوم' }, { label: 'التاريخ', type: 'date' }, { label: 'الصنف', width: 320 }, { label: 'العدد', type: 'number' }, { label: 'المبلغ', type: 'money' }, { label: 'طريقة الدفع' }, { label: 'ملاحظات' }],
-        rows: listRows.value.map((r) => [U.dayName(r.date), r.date, T.fmtVal({ type: 'items' }, r.rec.d.items), r.vals.items_count || null, r.vals.amount, r.rec.d.pay || '', r.rec.d.note || '']),
+        columns: [{ label: 'اليوم' }, { label: 'التاريخ', type: 'date' }, { label: 'الصنف', width: 320 }, { label: 'عدد المنتجات', type: 'number' }, { label: 'المبلغ', type: 'money' }, { label: 'طريقة الدفع' }, { label: 'ملاحظات' }],
+        rows: listRows.value.map((r) => [U.dayName(r.date), r.date, T.fmtVal({ type: 'items' }, r.rec.d.items) || 'بيع بالمبلغ', r.vals.items_count || null, r.vals.amount, r.rec.d.pay || '', r.rec.d.note || '']),
         totals: ['المجموع', '', listRows.value.length + ' عملية', U.sum(listRows.value, (r) => r.vals.items_count), listTotal.value, '', ''],
       });
       const buildDaysRaw = () => ({
         title: 'ملخص ' + p.mod.name + ' اليومي', subtitle: 'الشهر: ' + U.monthLabel(ym.value),
-        columns: [{ label: 'التاريخ', type: 'date' }, { label: 'اليوم' }, { label: 'عدد العمليات', type: 'int' }, { label: 'عدد القطع', type: 'number' }].concat(payOptions.value.map((o) => ({ label: o, type: 'money' }))).concat([{ label: 'المجموع', type: 'money' }]),
+        columns: [{ label: 'التاريخ', type: 'date' }, { label: 'اليوم' }, { label: 'عدد العمليات', type: 'int' }, { label: 'عدد المنتجات', type: 'number' }].concat(payOptions.value.map((o) => ({ label: o, type: 'money' }))).concat([{ label: 'المجموع', type: 'money' }]),
         rows: dayRows.value.map((d) => [d.date, U.dayName(d.date), d.n || null, d.items || null].concat(payOptions.value.map((o) => d.by[o] || null)).concat([d.total || null])),
         totals: ['المجموع', '', U.sum(dayRows.value, (d) => d.n), U.sum(dayRows.value, (d) => d.items)].concat(payOptions.value.map((o) => U.sum(dayRows.value, (d) => d.by[o]))).concat([U.sum(dayRows.value, (d) => d.total)]),
       });
-      return { tab, q, lq, ym, today, sale, edit, last, low, payOptions, products, itemsTotal, total, canSave, addItem, addFirst, addCustom, reset, save, openEdit, removeSale, todayTotal, todayCount, listRows, listTotal, dayRows, best, bestMax, buildList, buildDays: buildDaysRaw, searchInp, U, T };
+      return { tab, q, lq, ym, today, sale, edit, last, low, payOptions, products, itemsTotal, itemsCount, count, stepQty, total, canSave, todayItems, listItems, addItem, addFirst, addCustom, reset, save, openEdit, removeSale, todayTotal, todayCount, listRows, listTotal, dayRows, best, bestMax, buildList, buildDays: buildDaysRaw, searchInp, U, T };
     },
   };
 })();

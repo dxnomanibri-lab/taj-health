@@ -42,17 +42,21 @@
     }
 
     ping() { return this.call('ping', {}, null, 20000); }
-    login(username, password, device) { return this.call('login', { username, password, device }); }
+    login(username, password, device) { return this.call('login', { username: U.latinDigits(username), password: U.normPw(password), device }); }
     logout(token) { return this.call('logout', {}, token).catch(() => null); }
     pull(token, since, limit) { return this.call('pull', { since, limit }, token); }
     push(token, records) { return this.call('push', { records }, token); }
     listUsers(token) { return this.call('users.list', {}, token).then((r) => r.users); }
-    saveUser(token, user, password) { return this.call('users.save', { user, password }, token); }
+    saveUser(token, user, password) { return this.call('users.save', { user, password: password ? U.normPw(password) : password }, token); }
     deleteUser(token, username) { return this.call('users.delete', { username }, token); }
-    changePassword(token, oldPassword, newPassword) { return this.call('password.change', { oldPassword, newPassword }, token); }
+    changePassword(token, oldPassword, newPassword) { return this.call('password.change', { oldPassword: U.normPw(oldPassword), newPassword: U.normPw(newPassword) }, token); }
     compact(token) { return this.call('admin.compact', {}, token, 300000); }
     info(token) { return this.call('admin.info', {}, token); }
     buildViews(token, modules, staff) { return this.call('admin.views', { modules, staff }, token, 300000); }
+    // مرفقات الدردشة (أجزاء base64)
+    mediaPut(token, o) { return this.call('media.put', o, token, 180000); }
+    mediaGet(token, id, part) { return this.call('media.get', { id, part }, token, 180000); }
+    mediaDel(token, id, parts) { return this.call('media.del', { id, parts }, token); }
   }
 
   // ======================= الوضع المحلي (بدون خادم) =======================
@@ -73,10 +77,22 @@
       const users = this.users();
       if (!Object.keys(users).length) {
         const salt = U.uid();
-        users.dader = { username: 'DADER', name: 'المدير', role: 'admin', ws: ['dxn', 'herbs', 'mgr'], active: true, salt, hash: U.hashPassword('123456', salt), created: Date.now(), mustChange: false };
+        users[T.ADMIN_KEY] = { username: T.ADMIN_KEY.toUpperCase(), name: 'المدير', role: 'admin', ws: ['dxn', 'herbs', 'mgr'], active: true, salt, hash: U.hashPassword('123456', salt), created: Date.now(), mustChange: false };
         this.saveAll(users);
-        this.writeStaff(users.dader);
+        this.writeStaff(users[T.ADMIN_KEY]);
+        return;
       }
+      // إعادة تسمية الحسابات القديمة (DADER ← BADER) مع الإبقاء على كلمة المرور
+      let changed = false;
+      for (const [old, key] of Object.entries(T.RENAMED_USERS)) {
+        if (!users[old] || users[key]) continue;
+        users[key] = Object.assign({}, users[old], { username: key.toUpperCase() });
+        delete users[old];
+        changed = true;
+        this.writeStaff(users[key]);
+        T.db.remove('sys.staff:' + old, 'system');
+      }
+      if (changed) this.saveAll(users);
     }
     writeStaff(u) {
       T.db.put('sys.staff', 'sys.staff:' + U.normalizeUser(u.username), publicUser(u), 'system');
@@ -84,10 +100,13 @@
     async login(username, password) {
       this.ensureDefault();
       const key = U.normalizeUser(username);
-      const u = this.users()[key];
+      const users = this.users();
+      const u = users[key];
+      const nk = T.RENAMED_USERS[key];
+      if (!u && nk && users[nk]) throw new ApiError('badlogin', 'تم تغيير اسم المستخدم إلى ' + nk.toUpperCase() + ' — ادخل به بنفس كلمة المرور');
       if (!u || u.hash !== U.hashPassword(password, u.salt)) throw new ApiError('badlogin', 'اسم المستخدم أو كلمة المرور غير صحيحة');
       if (u.active === false) throw new ApiError('disabled', 'هذا الحساب موقوف — راجع المدير');
-      return { ok: true, token: 'local', user: publicUser(u), mustChange: key === 'dader' && password === '123456' };
+      return { ok: true, token: 'local', user: publicUser(u), mustChange: key === T.ADMIN_KEY && U.normPw(password) === '123456' };
     }
     async logout() { return null; }
     async listUsers() { this.ensureDefault(); return Object.values(this.users()).map(publicUser); }
@@ -107,7 +126,6 @@
         u.salt = U.uid();
         u.hash = U.hashPassword(password, u.salt);
       }
-      if (key === 'dader' || u.role === 'admin') { /* المدير يبقى فعالاً */ }
       users[key] = u;
       this.guardAdmins(users);
       this.saveAll(users);

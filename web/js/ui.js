@@ -144,15 +144,22 @@
 
   // ---------- خلية رقمية/نصية في الجدول ----------
   C.CellInput = {
-    props: { modelValue: [String, Number], type: String, disabled: Boolean, placeholder: [String, Number], options: Array },
+    props: { modelValue: [String, Number], type: String, disabled: Boolean, placeholder: [String, Number], options: Array, list: String },
     emits: ['commit'],
     template: `
       <select v-if="type==='select'" class="cell" :value="modelValue ?? ''" :disabled="disabled" @change="$emit('commit', $event.target.value || null)">
         <option value=""></option><option v-for="o in options" :key="o" :value="o">{{ o }}</option>
       </select>
-      <input v-else :class="['cell', isText ? 'text' : 'num', flash ? 'saved' : '']" :value="local" :disabled="disabled" :placeholder="placeholder == null ? '' : String(placeholder)" :inputmode="isText ? 'text' : 'decimal'" @focus="f=true" @input="local=$event.target.value" @blur="commit" @keydown.enter.prevent="enter($event)" @keydown.down.prevent="move($event, 1)" @keydown.up.prevent="move($event, -1)">`,
+      <input v-else-if="type==='date'" type="date" :class="['cell', 'date', flash ? 'saved' : '']" :value="modelValue || ''" :disabled="disabled" @change="commitDate($event)">
+      <input v-else size="2" :class="['cell', isText ? 'text' : 'num', type === 'phone' ? 'phone' : '', flash ? 'saved' : '']" :value="local" :disabled="disabled" :list="list || null" :placeholder="placeholder == null ? '' : String(placeholder)" :inputmode="type === 'phone' ? 'tel' : isText ? 'text' : 'decimal'" :dir="type === 'phone' ? 'ltr' : null" autocomplete="off" @focus="f=true" @input="local=$event.target.value" @blur="commit" @keydown.enter.prevent="enter($event)" @keydown.down.prevent="move($event, 1)" @keydown.up.prevent="move($event, -1)">`,
     setup(p, { emit }) {
       const isText = computed(() => !['money', 'number', 'int'].includes(p.type));
+      const commitDate = (e) => {
+        const v = e.target.value || null;
+        if (v === (p.modelValue || null)) return;
+        emit('commit', v);
+        flash.value = true; setTimeout(() => (flash.value = false), 800);
+      };
       const local = ref(p.modelValue ?? '');
       const f = ref(false);
       const flash = ref(false);
@@ -164,7 +171,7 @@
           v = U.toNum(v);
           if (local.value !== '' && v == null) { T.toast('أدخل رقماً صحيحاً', 'warn'); local.value = p.modelValue ?? ''; return; }
           if (p.type === 'int' && v != null) v = Math.round(v);
-        } else v = String(v).trim() || null;
+        } else v = (p.type === 'phone' ? U.latinDigits(String(v)) : String(v)).trim() || null;
         const old = p.modelValue === '' || p.modelValue == null ? null : p.modelValue;
         if (v !== old) {
           emit('commit', v);
@@ -185,7 +192,7 @@
         }
       };
       const enter = (e) => { e.target.blur(); move(e, 1); };
-      return { isText, local, f, flash, commit, move, enter };
+      return { isText, local, f, flash, commit, commitDate, move, enter };
     },
   };
 
@@ -215,8 +222,8 @@
 
   // ---------- حقل في نموذج ----------
   C.FieldInput = {
-    props: { field: Object, modelValue: null, computedValue: null, disabled: Boolean, data: Object },
-    emits: ['update:modelValue', 'patch'],
+    props: { field: Object, modelValue: null, computedValue: null, disabled: Boolean, data: Object, mod: Object },
+    emits: ['update:modelValue', 'patch', 'done'],
     template: `
       <label class="field" :class="{full: field.type==='longtext' || field.width > 260}">
         <span>{{ field.label }} <span v-if="field.required" class="bad">*</span></span>
@@ -237,7 +244,11 @@
         <input v-else-if="field.type==='date'" class="input" type="date" :value="modelValue||''" :disabled="disabled" @input="set($event.target.value)">
         <input v-else-if="field.type==='month'" class="input" type="month" :value="modelValue||''" :disabled="disabled" @input="set($event.target.value)">
         <input v-else-if="isNum" class="input num" inputmode="decimal" :value="modelValue ?? ''" :disabled="disabled" @input="setNum($event.target.value)" :placeholder="placeholder">
-        <input v-else class="input" :value="modelValue||''" :disabled="disabled" @input="set($event.target.value)">
+        <input v-else-if="field.type==='phone'" class="input num" type="tel" inputmode="tel" dir="ltr" :value="modelValue||''" :disabled="disabled" @input="set(U.latinDigits($event.target.value))" placeholder="9xxxxxxx">
+        <template v-else>
+          <input class="input" :value="modelValue||''" :disabled="disabled" :list="sugId" autocomplete="off" @input="set($event.target.value)" @change="$emit('done', field.key)">
+          <datalist v-if="sugId" :id="sugId"><option v-for="o in sugs" :key="o" :value="o"></option></datalist>
+        </template>
         <span v-if="field.help" class="hint">{{ field.help }}</span>
       </label>`,
     setup(p, { emit }) {
@@ -257,7 +268,10 @@
       };
       const fmt = (v) => (v == null ? '—' : p.field.type === 'int' ? U.fmtNum(v, 0) : U.fmtMoney(v));
       const placeholder = computed(() => (p.field.prevHint != null ? String(p.field.prevHint) : ''));
-      return { isNum, staff, staffLabel, set, setNum, setStaff, pickProduct, fmt, placeholder };
+      const wantsSug = computed(() => !!(p.mod && (p.field.suggest || p.field.autofill || (p.field.options && p.field.type === 'text'))));
+      const sugId = computed(() => (wantsSug.value ? 'sg-' + p.mod.key.replace(/\W/g, '') + '-' + p.field.key : null));
+      const sugs = computed(() => (wantsSug.value ? T.calc.suggestions(p.mod, p.field) : []));
+      return { isNum, staff, staffLabel, set, setNum, setStaff, pickProduct, fmt, placeholder, sugId, sugs, U };
     },
   };
 
@@ -269,7 +283,7 @@
       <Modal :title="(rec ? 'تعديل' : 'إضافة') + ' — ' + mod.name" @close="$emit('close')">
         <div v-if="locked" class="badge warn" style="margin-bottom:.8rem">🔒 {{ T.auth.lockReason(mod) }}</div>
         <div class="form-grid">
-          <FieldInput v-for="f in fields" :key="f.key" :field="f" :data="data" v-model="data[f.key]" :computed-value="vals[f.key]" :disabled="locked" @patch="Object.assign(data, $event)"></FieldInput>
+          <FieldInput v-for="f in fields" :key="f.key" :field="f" :mod="mod" :data="data" v-model="data[f.key]" :computed-value="vals[f.key]" :disabled="locked" @patch="Object.assign(data, $event)" @done="autofill"></FieldInput>
         </div>
         <p v-if="rec" class="muted tiny" style="margin-top:1rem">آخر تعديل: {{ T.auth.staffName(rec.by) }} — {{ U.fmtDateTime(rec.u) }}</p>
         <template #foot>
@@ -293,6 +307,15 @@
       const vals = computed(() => T.calc.row(mod, data, { aggs, date: data.date || p.date }));
       const locked = computed(() => !!p.rec && !T.auth.can('edit', mod, p.rec));
       const canDelete = computed(() => T.auth.can('delete', mod, p.rec));
+      const autofill = (key) => {
+        const f = mod.fields.find((x) => x.key === key);
+        if (!f || !f.autofill) return;
+        const src = T.calc.findPrevious(mod, key, data[key], p.rec && p.rec.id);
+        if (!src) return;
+        let n = 0;
+        for (const k of f.autofill) if ((data[k] == null || data[k] === '') && src.d[k] != null && src.d[k] !== '') { data[k] = src.d[k]; n++; }
+        if (n) T.toast('✨ تم ملء بيانات «' + data[key] + '» من زيارة سابقة', 'info', 2500);
+      };
       const save = () => {
         for (const f of mod.fields) {
           if (f.required && (data[f.key] == null || data[f.key] === '') && !['formula', 'agg'].includes(f.type)) { T.toast('الحقل «' + f.label + '» مطلوب', 'warn'); return; }
@@ -313,7 +336,7 @@
         T.toast('تم الحذف');
         emit('close');
       };
-      return { data, fields, vals, save, del, locked, canDelete, T, U };
+      return { data, fields, vals, save, del, locked, canDelete, autofill, T, U };
     },
   };
 

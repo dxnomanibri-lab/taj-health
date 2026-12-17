@@ -27,12 +27,12 @@ const SHOTS = process.env.SHOTS || '';
     console.log('  ✓ البرنامج يفتح، وضع جهاز المحل المشترك مفعّل تلقائياً');
 
     // وضع محلي: دخول + إدخال + حفظ دائم بعد إعادة التشغيل
-    await win.fill('input[autocomplete=username]', 'DADER');
+    await win.fill('input[autocomplete=username]', 'BADER');
     await win.fill('input[type=password]', '123456');
     await win.click('button[type=submit]');
     await win.waitForSelector('.shell');
     assert.ok(win.url().includes('#/ws/dxn'), win.url());
-    await win.evaluate(() => T.db.put('dxn.cash', 'dxn.cash:' + T.U.today(), { date: T.U.today(), cash_after: 77 }, 'dader'));
+    await win.evaluate(() => T.db.put('dxn.cash', 'dxn.cash:' + T.U.today(), { date: T.U.today(), cash_after: 77 }, 'bader'));
     await win.evaluate(() => T.db.flush());
     if (SHOTS) await win.screenshot({ path: SHOTS + '/desktop-01-home.png' });
     console.log('  ✓ الدخول يفتح واجهة محل DXN مباشرة');

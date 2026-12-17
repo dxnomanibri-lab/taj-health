@@ -49,7 +49,7 @@ const ok = (m) => console.log('  ✓ ' + (++step) + '. ' + m);
   try {
     // ---------- هاتف المدير ----------
     const M = await device(browser, 'manager', { device: { mode: 'personal', deviceName: 'هاتف المدير' }, ctx: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } });
-    await login(M, 'DADER', '123456');
+    await login(M, 'BADER', '123456');
     let s = await sync(M.page);
     assert.strictEqual(s.status, 'ok', JSON.stringify(s));
     ok('المدير دخل من هاتفه والمزامنة تعمل');
@@ -64,7 +64,7 @@ const ok = (m) => console.log('  ✓ ' + (++step) + '. ' + m);
       await modal.locator('label:has-text("محل الحضور") select').selectOption(u.ws);
       await modal.locator('label.check:has-text("' + (u.ws === 'dxn' ? 'DXN' : 'الأعشاب') + '") input').first().check();
       await modal.locator('button:has-text("حفظ")').click();
-      await M.page.waitForSelector('td.code:has-text("' + u.u + '")');
+      await M.page.waitForSelector('.code:has-text("' + u.u + '")');
     }
     await shot(M, 'e2e-01-manager-users');
     ok('المدير أنشأ حسابي علي (DXN) وسالم (الأعشاب) من الهاتف');
@@ -129,7 +129,7 @@ const ok = (m) => console.log('  ✓ ' + (++step) + '. ' + m);
     ok('المدير يرى الجرد وحضور علي على هاتفه');
 
     // ---------- دمج تعديلات متزامنة على نفس اليوم ----------
-    await M.page.evaluate((d) => T.db.patch('dxn.cash:' + d, { note: 'ملاحظة المدير' }, 'dader'), today());
+    await M.page.evaluate((d) => T.db.patch('dxn.cash:' + d, { note: 'ملاحظة المدير' }, 'bader'), today());
     await S.page.evaluate((d) => T.db.patch('dxn.cash:' + d, { transfer: 15 }, 'ali'), today());
     await sync(M.page); await sync(S.page); await sync(M.page);
     const both = await Promise.all([M, S].map((x) => x.page.evaluate((d) => T.db.get('dxn.cash:' + d).d, today())));
@@ -171,11 +171,11 @@ const ok = (m) => console.log('  ✓ ' + (++step) + '. ' + m);
     await S.page.evaluate(() => { const r = T.db.raw('sys.settings:general'); r.dirty = false; r.rejected = null; });
 
     // ---------- المدير على جهاز المحل: بيانات الإدارة تُمسح عند الخروج ----------
-    await M.page.evaluate(() => T.db.put('mgr.invoices', 'mgr.invoices:' + T.U.uid(), { date: T.U.today(), sv: 100, net: 500, amount: 900 }, 'dader'));
+    await M.page.evaluate(() => T.db.put('mgr.invoices', 'mgr.invoices:' + T.U.uid(), { date: T.U.today(), sv: 100, net: 500, amount: 900 }, 'bader'));
     await sync(M.page);
     await S.page.click('text=🔄 تبديل المستخدم');
     await S.page.waitForSelector('.login-page');
-    await S.page.fill('input[autocomplete=username]', 'DADER');
+    await S.page.fill('input[autocomplete=username]', 'BADER');
     await S.page.fill('input[type=password]', '123456');
     await S.page.click('button[type=submit]');
     await S.page.waitForSelector('.shell');
@@ -185,7 +185,7 @@ const ok = (m) => console.log('  ✓ ' + (++step) + '. ' + m);
     await S.page.waitForSelector('.login-page');
     await S.page.waitForTimeout(300);
     assert.strictEqual(await S.page.evaluate(() => T.db.list('mgr.invoices').length), 0, 'فواتير الإدارة مُسحت من جهاز المحل');
-    assert.strictEqual(await S.page.evaluate(() => T.auth.tokenFor('dader')), undefined, 'جلسة المدير أُلغيت على جهاز المحل');
+    assert.strictEqual(await S.page.evaluate(() => T.auth.tokenFor('bader')), undefined, 'جلسة المدير أُلغيت على جهاز المحل');
     s = await sync(S.page);
     assert.strictEqual(s.status, 'ok');
     assert.strictEqual(await S.page.evaluate(() => T.db.list('mgr.invoices').length), 0, 'المزامنة بتوكن الموظف لا تعيد بيانات الإدارة');
@@ -204,10 +204,10 @@ const ok = (m) => console.log('  ✓ ' + (++step) + '. ' + m);
     ok('علي يرى صفحته وساعاته على هاتفه (بدون أي بيانات إدارية)');
 
     // ---------- ضغط قاعدة الخادم ثم مزامنة كاملة ----------
-    const r = await M.page.evaluate(async () => T.backend().compact(T.auth.tokenFor('dader')));
+    const r = await M.page.evaluate(async () => T.backend().compact(T.auth.tokenFor('bader')));
     assert.ok(r.ok);
     await sync(M.page); await sync(S.page);
-    await M.page.evaluate((d) => T.db.patch('dxn.cash:' + d, { visa: 41 }, 'dader'), today());
+    await M.page.evaluate((d) => T.db.patch('dxn.cash:' + d, { visa: 41 }, 'bader'), today());
     await sync(M.page); await sync(S.page);
     assert.strictEqual(+(await S.page.evaluate((d) => T.db.get('dxn.cash:' + d).d.visa, today())), 41);
     ok('بعد ضغط قاعدة الخادم تستمر التحديثات بالوصول');
