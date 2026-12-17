@@ -271,6 +271,17 @@
       r.rejected = why || 'rejected';
       ver[r.c] = (ver[r.c] || 0) + 1;
     },
+    /** إعادة محاولة رفع ما رفضه الخادم (بعد تحديث الخادم أو تغيّر الصلاحيات، أو بطلب المستخدم لسجل واحد) */
+    clearRejected(id) {
+      let n = 0;
+      for (const r of id ? [map.get(id)] : map.values()) {
+        if (!r || !r.rejected) continue;
+        delete r.rejected;
+        ver[r.c] = (ver[r.c] || 0) + 1;
+        n++;
+      }
+      return n;
+    },
     /** عند ربط الجهاز بخادم جديد: كل البيانات المحلية ترفع، ما عدا المستخدمين (يديرهم الخادم) */
     markAllDirty() {
       for (const [id, r] of Array.from(map.entries())) {

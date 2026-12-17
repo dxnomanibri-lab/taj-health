@@ -1,5 +1,5 @@
 /* عامل الخدمة: يجعل النظام يعمل بدون إنترنت على الهاتف ويحدّث نفسه تلقائياً */
-const VERSION = 'taj-v1.1.0';
+const VERSION = 'taj-v1.1.2';
 const CORE = [
   './', 'index.html', 'config.js', 'manifest.webmanifest', 'css/app.css', 'vendor/vue.js',
   'js/util.js', 'js/formula.js', 'js/defaults.js', 'js/db.js', 'js/backend.js', 'js/core.js', 'js/media.js', 'js/export.js', 'js/reports.js', 'js/ui.js',

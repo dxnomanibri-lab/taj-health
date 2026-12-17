@@ -482,3 +482,4 @@ table.grid.sheet th, table.grid.sheet td { padding-inline: .2rem; }
 .media-viewer .mv-wait { display: grid; place-items: center; gap: .8rem; color: #fff; text-align: center; }
 .media-viewer .mv-thumb { max-width: min(90vw, 420px); filter: blur(2px); opacity: .7; border-radius: 8px; }
 .media-viewer .mv-msg.bad { color: #fecaca; }
+.msg-retry { cursor: pointer; color: #b42318; font-weight: 700; text-decoration: underline; }

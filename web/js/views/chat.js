@@ -61,7 +61,7 @@
     /** هل الدردشة تعمل بين الأجهزة؟ */
     status() {
       if (!T.isRemote()) return 'local';
-      const scopes = T.db.getMeta('scopes', null);
+      const scopes = T.sync.scopes || T.db.getMeta('scopes', null); // T.sync.scopes تفاعلية: يختفي التنبيه فور تحديث الخادم
       if (scopes && !scopes.includes('chat')) return 'old-server';
       return 'ok';
     },
@@ -156,7 +156,7 @@
                 </div>
                 <div v-if="m.deleted || m.text" class="txt">{{ m.deleted ? '🚫 تم حذف هذه الرسالة' : m.text }}</div>
                 <div class="meta"><span class="num">{{ U.fmtTime(hm(m.at)) }}</span><span v-if="m.edited && !m.deleted"> • معدّلة</span>
-                  <span v-if="m.mine && !m.deleted" :title="m.rejected ? 'رفض الخادم الرسالة' : m.pending ? 'بانتظار الإرسال' : 'أرسلت'">{{ m.rejected ? '⚠️' : m.pending ? '🕓' : '✓' }}</span></div>
+                  <span v-if="m.mine && !m.deleted" :class="{ 'msg-retry': m.rejected }" :title="m.rejected ? 'لم تُرسل' + (typeof m.rejected === 'string' && m.rejected !== 'rejected' ? ': ' + m.rejected : '') + ' — اضغط لإعادة المحاولة' : m.pending ? 'بانتظار الإرسال' : 'أرسلت'" @click.stop="m.rejected && retry(m)">{{ m.rejected ? '⚠️ لم تُرسل — إعادة' : m.pending ? '🕓' : '✓' }}</span></div>
                 <div v-if="act === m.id && canManage(m)" class="msg-actions" @click.stop>
                   <button v-if="m.mine" class="btn sm ghost" type="button" @click="edit(m)">✏️ تعديل</button>
                   <button class="btn sm ghost" type="button" @click="del(m)">🗑️ حذف</button>
@@ -206,11 +206,30 @@
       });
       const colorOf = (m) => { const s = T.db.get('sys.staff:' + m.author); return (s && s.d.color) || T.colorFor(m.name); };
       const canSend = computed(() => !!T.session.user && chat.canRoom(cur.value));
+      const retry = (m) => {
+        const why = typeof m.rejected === 'string' && m.rejected !== 'rejected' ? m.rejected : '';
+        T.db.clearRejected(m.id);
+        T.toast((why ? 'لم تُرسل: ' + why + ' — ' : '') + 'جارٍ إعادة إرسال الرسالة…', 'info', why ? 6000 : undefined);
+        T.sync.now('retry');
+      };
+      // رسائلي التي لم تصل الخادم بعد (في كل الغرف)
+      const myWaiting = computed(() => {
+        const u = me();
+        if (!u) return false;
+        for (const r of T.db.list(COL)) if (r.dirty && !r.rejected && T.auth.userKey(r.id.split(':')[2] || '') === u) return true;
+        return false;
+      });
       const canManage = (m) => !m.deleted && (m.mine || T.auth.isAdmin());
       const notice = computed(() => {
         const st = chat.status();
         if (st === 'local') return 'وضع محلي: الرسائل تحفظ على هذا الجهاز فقط — تعمل الدردشة بين الأجهزة بعد ربط الخادم.';
         if (st === 'old-server') return T.auth.isAdmin() ? '⚠️ لتفعيل الدردشة بين الأجهزة حدّث كود الخادم (Code.gs) وانشر نسخة جديدة — راجع دليل التحديث.' : '⚠️ الدردشة بانتظار تحديث الخادم من المدير.';
+        if (!myWaiting.value) return '';
+        const s = T.sync.status;
+        if (!T.auth.tokenFor(me())) return '⚠️ رسائلك لم تُرسل بعد لأن دخولك على هذا الجهاز تمّ بدون إنترنت أو انتهت جلستك: سجّل الخروج ثم ادخل باسمك وكلمة المرور والإنترنت متصل، وستُرسل تلقائياً.';
+        if (s === 'offline') return '📶 لا يوجد اتصال بالإنترنت — ستُرسل رسائلك تلقائياً عند عودة الاتصال.';
+        if (s === 'auth') return '⚠️ انتهت الجلسة — سجّل الخروج ثم الدخول مرة أخرى لإرسال الرسائل.';
+        if (s === 'error') return '⚠️ تعذّر الإرسال: ' + (T.sync.error || 'خطأ من الخادم') + ' — ستُعاد المحاولة تلقائياً.';
         return '';
       });
 
@@ -306,7 +325,7 @@
         timer = setInterval(() => { if (T.isRemote() && !document.hidden && !T.sync.running && T.session.user) T.sync.now('chat'); }, 5000);
       });
       onBeforeUnmount(() => { chat.setOpen(cur.value, false); clearInterval(timer); document.removeEventListener('visibilitychange', onVis); });
-      return { rooms, cur, text, act, body, inp, newBelow, roomName, items, unread, hm, colorOf, canSend, canManage, notice, toBottom, onScroll, send, onEnter, grow, edit, del, MAX: MAX_LEN, U, T,
+      return { rooms, cur, text, act, body, inp, newBelow, roomName, items, unread, hm, colorOf, canSend, canManage, notice, toBottom, onScroll, send, onEnter, grow, edit, del, retry, MAX: MAX_LEN, U, T,
         file, busy, viewing, mediaSrc, mediaBox, prog, mst, mediaRetry, openMedia, onMediaLoad, pick, onFiles, onPaste };
     },
   };

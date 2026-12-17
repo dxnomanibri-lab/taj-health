@@ -4,7 +4,7 @@
   const T = (window.T = window.T || {});
   const { reactive, computed, watch } = Vue;
   const U = T.U, F = T.F, db = T.db;
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.1.2';
   T.APP_VERSION = APP_VERSION;
 
   // ============================== إعدادات هذا الجهاز ==============================
@@ -135,6 +135,10 @@
   const LS_TOKENS = 'taj_tokens', LS_CRED = 'taj_cred';
   const readLS = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') || d; } catch (e) { return d; } };
   const writeLS = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  // توكنات الدخول المحفوظة على الجهاز (لكل مستخدم دخل منه). tokVer تفاعلي حتى تتحدث الواجهة عند حفظ/حذف توكن
+  const tokVer = reactive({ n: 0 });
+  const readTokens = () => { void tokVer.n; return readLS(LS_TOKENS, {}); };
+  const writeTokens = (v) => { writeLS(LS_TOKENS, v); tokVer.n++; };
 
   T.backend = () => (device.serverUrl ? new T.RemoteBackend(device.serverUrl) : (T._local || (T._local = new T.LocalBackend())));
   T.isRemote = () => !!device.serverUrl;
@@ -166,13 +170,14 @@
       return r ? r.d.name || r.d.username : username;
     },
     tokenFor(username) {
-      const toks = readLS(LS_TOKENS, {});
+      if (!username) return null;
+      const toks = readTokens();
       const t = toks[U.normalizeUser(username)] || toks[userKey(username)];
       return t && t.token;
     },
     /** التوكن المستخدم للمزامنة: توكن المستخدم الحالي، أو آخر توكن صالح على الجهاز */
     syncToken() {
-      const toks = readLS(LS_TOKENS, {});
+      const toks = readTokens();
       if (session.user) {
         const t = toks[U.normalizeUser(session.user.username)];
         if (t) return t.token;
@@ -182,9 +187,9 @@
       return pick ? pick.token : null;
     },
     dropToken(token) {
-      const toks = readLS(LS_TOKENS, {});
+      const toks = readTokens();
       for (const k of Object.keys(toks)) if (toks[k].token === token) delete toks[k];
-      writeLS(LS_TOKENS, toks);
+      writeTokens(toks);
     },
 
     /** opts.verifyOnly: تحقق من كلمة المرور فقط بدون فتح جلسة (للحضور السريع على جهاز المحل) */
@@ -217,16 +222,19 @@
       }
       if (be.kind === 'remote') {
         const rkey = U.normalizeUser(res.user.username) || key; // قد يختلف عن المكتوب (الاسم القديم على خادم قديم)
-        const toks = readLS(LS_TOKENS, {});
+        const toks = readTokens();
         toks[rkey] = { token: res.token, at: Date.now(), mgr: hasMgr(res.user) };
-        writeLS(LS_TOKENS, toks);
+        writeTokens(toks);
         const creds = readLS(LS_CRED, {});
         const salt = U.uid();
         creds[rkey] = { salt, hash: U.hashPassword(password, salt, 120), user: res.user, at: Date.now() };
         writeLS(LS_CRED, creds);
       }
       if (!opts.verifyOnly) auth.startSession(res.user, false, res.mustChange);
-      if (be.kind === 'remote') T.sync.now('login');
+      if (be.kind === 'remote') {
+        db.clearRejected(); // دخول جديد: ما رُفض سابقاً (جلسة منتهية أو دخول شخص آخر) يُعاد رفعه
+        T.sync.now('login');
+      }
       return res.user;
     },
 
@@ -319,6 +327,8 @@
     pulled: 0,
     pushed: 0,
     rejected: [],
+    held: [], // مستخدمون رسائلهم تنتظر دخولهم من جديد على هذا الجهاز (لا توجد جلسة صالحة لهم)
+    scopes: null, // النطاقات التي يسمح بها الخادم لهذا المستخدم (تفاعلية للواجهة)
   });
   T.sync = sync;
   T.pending = computed(() => db.dirtyCount());
@@ -352,7 +362,12 @@
         sync.pulled += res.records.length;
         since = Object.assign(since, res.since);
         db.setMeta('since', since);
+        if (res.scopes && String((db.getMeta('scopes', []) || []).slice().sort()) !== String(res.scopes.slice().sort())) {
+          // تحديث الخادم أو تغيّر صلاحيات المستخدم: ما رُفض سابقاً يُعاد رفعه تلقائياً
+          db.clearRejected();
+        }
         db.setMeta('scopes', res.scopes);
+        sync.scopes = res.scopes;
         if (res.user) refreshUser(res.user);
         if (!res.more) {
           if (full && seen) db.dropUnseen(seen, res.scopes || []);
@@ -360,21 +375,56 @@
         }
       }
       // ---------- 2) رفع التغييرات المحلية ----------
-      let dirty = db.dirtyList().filter((r) => !r.rejected);
-      while (dirty.length) {
-        const batch = dirty.splice(0, 300);
-        const payload = batch.map((r) => ({ id: r.id, c: r.c, d: r.d, u: r.u, del: r.del ? 1 : 0, by: r.by }));
-        const res = await be.push(token, payload);
-        for (const x of res.results) {
-          const p = payload.find((y) => y.id === x.id);
-          if (x.ok) db.markClean(x.id, p.u, x.rev);
-          else {
-            db.markRejected(x.id, x.error || x.code);
-            sync.rejected.push({ id: x.id, error: x.error });
-          }
-        }
-        sync.pushed += batch.length;
+      // كل سجل يُرفع بدخول صاحبه: الخادم يقبل رسالة الدردشة من مرسلها فقط، ويسجّل من عدّل كل سجل.
+      // سجل ليس لصاحبه دخول صالح على هذا الجهاز يُرفع بدخول الجهاز — عدا رسائل الدردشة:
+      // تنتظر (🕓) حتى يدخل صاحبها من جديد، بدل أن تُرفض لأنها أُرسلت باسم شخص آخر.
+      // خادم قديم بدون الدردشة: رسائل الدردشة تنتظر حتى يُحدَّث الخادم بدل أن تُرفض.
+      const chatOk = !sync.scopes || sync.scopes.includes('chat');
+      const ownerOf = (r) => userKey(r.by || (r.c === 'chat.msg' ? r.id.split(':')[2] : '') || '');
+      const held = new Set();
+      const groups = new Map(); // التوكن ← السجلات
+      const add = (tok, r) => { if (!groups.has(tok)) groups.set(tok, []); groups.get(tok).push(r); };
+      // رسائل الدردشة أولاً: لا تتأخر خلف دفعات كبيرة من البيانات الأخرى
+      const isMsg = (r) => (r.c === 'chat.msg' ? 1 : 0);
+      for (const r of db.dirtyList().sort((a, b) => isMsg(b) - isMsg(a))) {
+        if (r.rejected || (!chatOk && r.c === 'chat.msg')) continue;
+        const owner = ownerOf(r);
+        const tok = auth.tokenFor(owner);
+        if (tok) add(tok, r);
+        else if (r.c === 'chat.msg') held.add(owner);
+        else add(token, r);
       }
+      // دخول الجهاز آخراً: يُعاد معه ما تعذّر رفعه بدخول صاحبه (جلسة منتهية أو صلاحيات تغيّرت)
+      const order = [...groups.keys()].filter((t) => t !== token).concat([token]);
+      for (const tok of order) {
+        const list = groups.get(tok) || [];
+        while (list.length) {
+          const batch = list.splice(0, 300);
+          const payload = batch.map((r) => ({ id: r.id, c: r.c, d: r.d, u: r.u, del: r.del ? 1 : 0, by: r.by }));
+          let res;
+          try {
+            res = await be.push(tok, payload);
+          } catch (e) {
+            if (e.code !== 'auth' || tok === token) throw e;
+            auth.dropToken(tok); // انتهت جلسة صاحب هذه السجلات على هذا الجهاز
+            for (const r of batch.concat(list.splice(0))) { if (r.c === 'chat.msg') held.add(ownerOf(r)); else add(token, r); }
+            break;
+          }
+          const byId = new Map(payload.map((p) => [p.id, p]));
+          for (const x of res.results) {
+            const p = byId.get(x.id);
+            if (!p) continue;
+            if (x.ok) db.markClean(x.id, p.u, x.rev);
+            else if (tok !== token && x.code === 'forbidden' && p.c !== 'chat.msg' && db.raw(x.id)) add(token, db.raw(x.id));
+            else {
+              db.markRejected(x.id, x.error || x.code);
+              sync.rejected.push({ id: x.id, error: x.error });
+            }
+          }
+          sync.pushed += batch.length;
+        }
+      }
+      sync.held = [...held];
       sync.status = 'ok';
       sync.error = '';
       sync.lastOk = Date.now();
@@ -403,6 +453,7 @@
   let syncTimer = null;
   T.startSync = function () {
     sync.lastOk = db.getMeta('lastSync', 0);
+    sync.scopes = db.getMeta('scopes', null);
     clearInterval(syncTimer);
     const loop = () => {
       const sec = Math.max(5, +cfg.value.general.syncSeconds || 15);
