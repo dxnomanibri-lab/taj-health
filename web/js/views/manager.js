@@ -57,7 +57,12 @@
     }
     if (T.pending.value) out.push({ type: 'info', title: 'تغييرات بانتظار المزامنة: ' + T.pending.value, text: T.sync.error || 'سترفع تلقائياً عند توفر الاتصال' });
     if (T.sync.status === 'error' || T.sync.status === 'auth') out.push({ type: 'bad', title: 'مشكلة في المزامنة', text: T.sync.error });
-    return out;
+    const code = T.isRemote() ? T.serverCode() : 'ok';
+    if (code === 'mixed') out.push({ type: 'bad', title: '⚠️ الدردشة لا تعمل: كود الخادم مختلط بكود قديم', text: 'يظهر الإصدار ' + T.sync.server.version + ' لكن جزءاً من الكود القديم ما زال في Apps Script. ' + T.SERVER_FIX });
+    else if (code === 'old') out.push({ type: 'bad', title: '⚠️ الدردشة لا تعمل: كود الخادم قديم', text: T.SERVER_FIX });
+    // المشاكل الحرجة أولاً
+    const rank = { bad: 0, warn: 1, info: 2 };
+    return out.map((a, i) => [a, i]).sort((x, y) => ((rank[x[0].type] ?? 1) - (rank[y[0].type] ?? 1)) || x[1] - y[1]).map((x) => x[0]);
   };
 
   // ---------------- لوحة المعلومات ----------------

@@ -4,7 +4,7 @@
   const T = (window.T = window.T || {});
   const { reactive, computed, watch } = Vue;
   const U = T.U, F = T.F, db = T.db;
-  const APP_VERSION = '1.1.3';
+  const APP_VERSION = '1.1.4';
   T.APP_VERSION = APP_VERSION;
 
   // ============================== إعدادات هذا الجهاز ==============================
@@ -330,6 +330,7 @@
     rejected: [],
     held: [], // مستخدمون رسائلهم تنتظر دخولهم من جديد على هذا الجهاز (لا توجد جلسة صالحة لهم)
     scopes: null, // النطاقات التي يسمح بها الخادم لهذا المستخدم (تفاعلية للواجهة)
+    server: null, // { version, chat } من ping — يُطلب عندما لا يدعم الخادم الدردشة لمعرفة السبب
   });
   T.sync = sync;
   T.pending = computed(() => db.dirtyCount());
@@ -457,6 +458,8 @@
           break;
         }
       }
+      // الخادم لا يدعم الدردشة: هل هو قديم (1.0) أم كود جديد اختلط به جزء قديم؟
+      if (sync.scopes && !sync.scopes.includes('chat') && !sync.server) await T.checkServer(be);
       // ---------- 2) رفع التغييرات المحلية ----------
       sync.held = [...(await pushDirty(be, token, false))];
       if (run !== runSeq) return; // بدأت مزامنة أحدث
@@ -481,6 +484,25 @@
     }
   };
 
+  /** إصدار الخادم وهل الدردشة مفعّلة في كوده (للتنبيهات والتقرير) */
+  T.checkServer = async function (be) {
+    try {
+      const r = await (be || T.backend()).ping();
+      sync.server = { version: r.version || '', chat: r.chat };
+      log('إصدار الخادم ' + r.version + (r.chat === true ? ' — الدردشة مفعّلة' : ' — الدردشة غير مفعّلة'));
+    } catch (e) { /* يُعاد لاحقاً */ }
+    return sync.server;
+  };
+  /** حالة كود الخادم: ok | old (إصدار 1.0) | mixed (إصدار جديد لكن بقي جزء من الكود القديم) | null (غير معروف) */
+  T.serverCode = function () {
+    if (sync.scopes && sync.scopes.includes('chat')) return 'ok';
+    const sv = sync.server;
+    if (!sync.scopes || !sv) return null;
+    const [a, b] = String(sv.version || '0').split('.').map(Number);
+    return a > 1 || (a === 1 && b >= 1) ? 'mixed' : 'old';
+  };
+  T.SERVER_FIX = 'افتح ملف Google Sheets ← الإضافات ← Apps Script ← اضغط داخل الكود ← Ctrl+A ← Delete حتى يصبح فارغاً تماماً ← الصق Code.gs الجديد ← 💾 حفظ ← شغّل setup (يجب أن تظهر «الدردشة مفعّلة ✓») ← نشر ← إدارة عمليات النشر ← ✏️ تعديل ← إصدار جديد ← نشر.';
+
   /** تقرير نصي عن حالة الإرسال على هذا الجهاز (يُنسخ ويُرسل للمساعدة عند أي مشكلة) */
   T.syncReport = function () {
     const u = session.user;
@@ -496,7 +518,7 @@
       'تقرير الإرسال — تاج الصحة ' + APP_VERSION,
       'الوقت: ' + new Date().toLocaleString('en-GB') + ' | ' + os + ' | ' + br + (isDesktop ? ' | برنامج الكمبيوتر' : '') + ' | ' + (navigator.onLine ? 'متصل بالإنترنت' : 'بدون إنترنت'),
       'الجهاز: ' + (device.mode === 'shared' ? 'مشترك' : 'شخصي') + ' — ' + (device.deviceName || '-'),
-      'الخادم: ' + (url ? '…' + url.slice(-12) : 'محلي') + (url && url === device.cfgUrl ? ' (الثابت)' : url ? ' (مخصص)' : ''),
+      'الخادم: ' + (url ? '…' + url.slice(-12) : 'محلي') + (url && url === device.cfgUrl ? ' (الثابت)' : url ? ' (مخصص)' : '') + (sync.server ? ' | الإصدار ' + sync.server.version + ' | الدردشة في كود الخادم: ' + (sync.server.chat === true ? 'مفعّلة' : 'غير مفعّلة') : '') + ({ mixed: ' | ⚠️ كود الخادم مختلط بكود قديم', old: ' | ⚠️ كود الخادم قديم' }[T.serverCode()] || ''),
       'المستخدم: ' + (u ? JSON.stringify(u.username) + (session.offline ? ' (دخول بدون إنترنت)' : '') : '-') + ' | دخول صالح على الجهاز: ' + (me && auth.tokenFor(me) ? 'نعم' : 'لا') + ' | دخولات محفوظة: ' + Object.keys(readTokens()).join('، '),
       'المزامنة: ' + st + ' | آخر نجاح: ' + (sync.lastOk ? hhmmss(sync.lastOk) : '-') + (sync.error ? ' | ' + sync.error : ''),
       'نطاقات الخادم: ' + (sync.scopes ? sync.scopes.join(',') : '-') + ' | بانتظار الرفع: ' + dirty.length + ' (دردشة ' + msgs.length + '، مرفوضة ' + dirty.filter((r) => r.rejected).length + ')' + (sync.held.length ? ' | بانتظار دخول: ' + sync.held.join('، ') : ''),

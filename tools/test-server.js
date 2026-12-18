@@ -20,6 +20,12 @@ const U = win.T.U;
 
 console.log('اختبارات الخادم:');
 t('ping + التهيئة', () => { const r = ok({ action: 'ping' }); assert.ok(r.version); });
+t('فحص سلامة الكود: الدردشة مفعّلة', () => {
+  assert.strictEqual(ok({ action: 'ping' }).chat, true);
+  const g = JSON.parse(run('doGet', {}).getContent());
+  assert.strictEqual(g.chat, true);
+  assert.ok(/الدردشة مفعّلة/.test(g.message));
+});
 t('تطابق hash كلمة المرور مع المتصفح', () => {
   const users = getSS().getSheetByName('users').getRange(2, 1, 1, 13).getValues()[0];
   assert.strictEqual(U.hashPassword('123456', users[6]), users[7]);

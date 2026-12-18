@@ -229,7 +229,12 @@
       const notice = computed(() => {
         const st = chat.status();
         if (st === 'local') return 'وضع محلي: الرسائل تحفظ على هذا الجهاز فقط — تعمل الدردشة بين الأجهزة بعد ربط الخادم.';
-        if (st === 'old-server') return T.auth.isAdmin() ? '⚠️ لتفعيل الدردشة بين الأجهزة حدّث كود الخادم (Code.gs) وانشر نسخة جديدة — راجع دليل التحديث.' : '⚠️ الدردشة بانتظار تحديث الخادم من المدير.';
+        if (st === 'old-server') {
+          const code = T.serverCode();
+          if (!T.auth.isAdmin()) return code === 'mixed' ? '⚠️ الدردشة متوقفة حتى يصلح المدير كود الخادم (رسائلك محفوظة وستُرسل بعدها تلقائياً).' : '⚠️ الدردشة بانتظار تحديث الخادم من المدير (رسائلك محفوظة وستُرسل بعدها تلقائياً).';
+          if (code === 'mixed') return '⚠️ كود الخادم مختلط: يظهر الإصدار ' + T.sync.server.version + ' لكن جزءاً من الكود القديم ما زال في Apps Script فالدردشة لا تعمل. الحل: ' + T.SERVER_FIX;
+          return '⚠️ لتفعيل الدردشة بين الأجهزة حدّث كود الخادم: ' + T.SERVER_FIX;
+        }
         if (!myWaiting.value) return '';
         const s = T.sync.status;
         if (!T.auth.tokenFor(me())) return '⚠️ رسائلك لم تُرسل بعد لأن دخولك على هذا الجهاز تمّ بدون إنترنت أو انتهت جلستك: سجّل الخروج ثم ادخل باسمك وكلمة المرور والإنترنت متصل، وستُرسل تلقائياً.';
@@ -360,6 +365,7 @@
       </Modal>`,
     setup() {
       const text = ref(T.syncReport());
+      if (T.isRemote()) T.checkServer().then(() => { text.value = T.syncReport(); });
       const t = setInterval(() => { text.value = T.syncReport(); }, 1500);
       onBeforeUnmount(() => clearInterval(t));
       const again = () => { T.db.clearRejected(); T.sync.now('report'); T.toast('جارٍ إعادة المحاولة…', 'info', 1500); setTimeout(() => { text.value = T.syncReport(); }, 300); };

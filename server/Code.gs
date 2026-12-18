@@ -13,8 +13,9 @@
  *     تُحفظ صور وفيديو الدردشة في مجلد «تاج الصحة - مرفقات الدردشة» بجانب هذا الملف في Drive
  *
  * التحديث لاحقاً (بدون تغيير الرابط):
- *  الصق الكود الجديد ← حفظ ← شغّل setup ووافق على الأذونات ← نشر (Deploy) ← إدارة عمليات النشر (Manage deployments)
- *  ← ✏️ تعديل ← الإصدار (Version): إصدار جديد (New version) ← نشر
+ *  اضغط داخل الكود ← Ctrl+A (تحديد الكل) ← Delete حتى يصبح المحرر فارغاً تماماً ← الصق الكود الجديد ← حفظ
+ *  ← شغّل setup ووافق على الأذونات — يجب أن تظهر «الدردشة مفعّلة ✓» (إن لم تظهر فما زال جزء من الكود القديم موجوداً)
+ *  ← نشر (Deploy) ← إدارة عمليات النشر (Manage deployments) ← ✏️ تعديل ← الإصدار (Version): إصدار جديد (New version) ← نشر
  *
  * الحساب الافتراضي للمدير:  BADER / 123456  (غيّره بعد أول دخول)
  * (في الإصدارات القديمة كان اسمه DADER خطأً — يُعاد تسميته تلقائياً إلى BADER مع الإبقاء على كلمة مروره)
@@ -22,7 +23,7 @@
  * ================================================================
  */
 
-var VERSION = '1.1.0';
+var VERSION = '1.1.1';
 var SHEETS = {
   log: ['rev', 'id', 'c', 'u', 'by', 'via', 'del', 'srv', 'data'],
   users: ['key', 'username', 'name', 'role', 'ws', 'active', 'salt', 'hash', 'profile', 'created', 'updated', 'fails', 'lockUntil'],
@@ -53,7 +54,8 @@ function doPost(e) {
 
 function doGet(e) {
   if (e && e.parameter && e.parameter.payload) return doPost({ postData: { contents: e.parameter.payload } });
-  var out = { ok: true, app: 'taj-health-server', version: VERSION, message: 'الخادم يعمل ✓ — الصق هذا الرابط في إعدادات الربط في النظام', time: new Date().toISOString() };
+  var probs = codeProblems_();
+  var out = { ok: true, app: 'taj-health-server', version: VERSION, chat: !probs.length, message: probs.length ? '⚠️ الخادم يعمل لكن يوجد كود قديم متبقٍ في Apps Script — احذف كل الكود والصق Code.gs الجديد' : 'الخادم يعمل ✓ — الدردشة مفعّلة ✓', time: new Date().toISOString() };
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -72,7 +74,7 @@ function err(code, msg) { var e = new Error(msg); e.code = code; return e; }
 function handle(b) {
   setup_();
   var a = b.action;
-  if (a === 'ping') return { ok: true, name: ss_().getName(), version: VERSION, time: Date.now() };
+  if (a === 'ping') return { ok: true, name: ss_().getName(), version: VERSION, chat: !codeProblems_().length, time: Date.now() };
   if (a === 'login') return login_(b);
   var s = auth_(b.token);
   switch (a) {
@@ -174,7 +176,23 @@ function setup() {
   setup_();
   var media = '';
   try { media = '\nمجلد مرفقات الدردشة: ' + mediaFolder_().getName() + ' ✓'; } catch (e) { media = '\n⚠️ مجلد المرفقات: ' + e.message; }
-  try { SpreadsheetApp.getUi().alert('الخادم جاهز ✓\nعدد السجلات: ' + (sheet_('log').getLastRow() - 1) + '\nعدد المستخدمين: ' + listUsers_().length + media); } catch (e) { Logger.log('الخادم جاهز ✓' + media); }
+  var probs = codeProblems_();
+  var code = probs.length
+    ? '\n\n⚠️ يوجد جزء من الكود القديم ما زال في الملف (' + probs.join('، ') + ').\nاضغط داخل الكود ← Ctrl+A ← Delete حتى يصبح فارغاً، ثم الصق Code.gs الجديد مرة أخرى واحفظ وشغّل setup.'
+    : '\nالدردشة مفعّلة ✓ — الإصدار ' + VERSION;
+  try { SpreadsheetApp.getUi().alert('الخادم جاهز ✓\nعدد السجلات: ' + (sheet_('log').getLastRow() - 1) + '\nعدد المستخدمين: ' + listUsers_().length + media + code); } catch (e) { Logger.log('الخادم جاهز ✓' + media + code); }
+}
+
+/** فحص أن الكود الذي يعمل هو الجديد بالكامل: إذا بقي جزء من كود قديم بعد اللصق تحل دواله محل الجديدة بصمت
+ * (فيظهر الإصدار الجديد لكن الدردشة لا تعمل). نختبر السلوك نفسه بدل رقم الإصدار. */
+function codeProblems_() {
+  var out = [];
+  try { if (ALL_SCOPES.indexOf('chat') < 0) out.push('النطاقات'); } catch (e) { out.push('النطاقات'); }
+  var emp = { admin: false, sup: false, key: 'test', user: { ws: [] } };
+  try { if (scopes_(emp).indexOf('chat') < 0) out.push('صلاحيات القراءة'); } catch (e) { out.push('صلاحيات القراءة'); }
+  try { if (!canWrite_(emp, 'chat.msg', 'chat.msg:all:test:1')) out.push('صلاحيات الإرسال'); } catch (e) { out.push('صلاحيات الإرسال'); }
+  if (typeof migrateUsers_ !== 'function') out.push('حساب BADER');
+  return out;
 }
 
 function metaGet_(k) {
