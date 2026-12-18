@@ -54,10 +54,6 @@
     compact(token) { return this.call('admin.compact', {}, token, 300000); }
     info(token) { return this.call('admin.info', {}, token); }
     buildViews(token, modules, staff) { return this.call('admin.views', { modules, staff }, token, 300000); }
-    // مرفقات الدردشة (أجزاء base64)
-    mediaPut(token, o) { return this.call('media.put', o, token, 180000); }
-    mediaGet(token, id, part) { return this.call('media.get', { id, part }, token, 180000); }
-    mediaDel(token, id, parts) { return this.call('media.del', { id, parts }, token); }
   }
 
   // ======================= الوضع المحلي (بدون خادم) =======================

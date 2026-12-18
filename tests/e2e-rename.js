@@ -27,7 +27,7 @@ async function login(page, user, pass) {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(APP);
     await page.waitForSelector('.login-page');
-    // بيانات بشكل الإصدار 1.0: حساب DADER بكلمة مرور مغيّرة + سجل موظف + رسالة دردشة قديمة
+    // بيانات بشكل الإصدار 1.0: حساب DADER بكلمة مرور مغيّرة + سجل موظف + رسالة دردشة قديمة (تُحذف في 1.2)
     await page.evaluate(async () => {
       const U = T.U, salt = U.uid();
       T.db.setMeta('local_users', {
@@ -52,11 +52,10 @@ async function login(page, user, pass) {
       must: T.session.mustChange,
     }));
     assert.deepStrictEqual(st, { user: 'BADER', bader: true, dader: false, users: ['bader'], must: false });
-    // الرسالة القديمة تظهر كرسالة المدير نفسه
-    await page.click('.chat-btn');
-    await page.waitForSelector('.msg:has-text("رسالة قديمة")');
-    assert.ok(await page.$('.msg.mine:has-text("رسالة قديمة")'), 'الرسالة القديمة تظهر كرسالتي');
-    console.log('  ✓ الوضع المحلي: DADER أصبح BADER بنفس كلمة المرور، والرسائل القديمة تظهر كرسائله');
+    // الدردشة أُلغيت في 1.2: رسائلها القديمة تُحذف من الجهاز ولا تبقى بانتظار المزامنة
+    assert.strictEqual(await page.evaluate(() => !!T.db.raw('chat.msg:all:dader:old1')), false, 'رسالة الدردشة القديمة حُذفت');
+    assert.strictEqual(await page.$('.chat-btn'), null);
+    console.log('  ✓ الوضع المحلي: DADER أصبح BADER بنفس كلمة المرور، ورسائل الدردشة القديمة حُذفت من الجهاز');
     await ctx.close();
 
     // ---------- 2) هاتف عليه دخول DADER محفوظ من الإصدار 1.0، وبدون إنترنت ----------

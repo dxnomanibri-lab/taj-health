@@ -4,7 +4,7 @@
   const T = (window.T = window.T || {});
   const { reactive, computed, watch } = Vue;
   const U = T.U, F = T.F, db = T.db;
-  const APP_VERSION = '1.1.4';
+  const APP_VERSION = '1.2.0';
   T.APP_VERSION = APP_VERSION;
 
   // ============================== إعدادات هذا الجهاز ==============================
@@ -257,8 +257,6 @@
         try { await T.sync.now('logout'); } catch (e) { /* */ }
         if (tok) { T.backend().logout(tok); auth.dropToken(tok); }
         db.purgeScope('mgr');
-        db.purgeWhere((r) => r.c === 'chat.msg' && r.d && r.d.room === 'mgr');
-        if (T.media) T.media.purgeRoom('mgr');
         const since = db.getMeta('since', {});
         delete since.mgr;
         db.setMeta('since', since);
@@ -328,46 +326,31 @@
     pulled: 0,
     pushed: 0,
     rejected: [],
-    held: [], // مستخدمون رسائلهم تنتظر دخولهم من جديد على هذا الجهاز (لا توجد جلسة صالحة لهم)
     scopes: null, // النطاقات التي يسمح بها الخادم لهذا المستخدم (تفاعلية للواجهة)
-    server: null, // { version, chat } من ping — يُطلب عندما لا يدعم الخادم الدردشة لمعرفة السبب
+    server: null, // { version } من ping — يظهر في «تقرير المزامنة»
   });
   T.sync = sync;
   T.pending = computed(() => db.dirtyCount());
 
-  // سجل مختصر لآخر عمليات المزامنة — يظهر في «تقرير الإرسال» لمعرفة سبب أي تأخير على جهاز بعينه
+  // سجل مختصر لآخر عمليات المزامنة — يظهر في «تقرير المزامنة» لمعرفة سبب أي تأخير على جهاز بعينه
   const slog = [];
   const hhmmss = (t) => { const d = new Date(t); return [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':'); };
   const log = (m) => { slog.push(hhmmss(Date.now()) + ' ' + m); if (slog.length > 80) slog.splice(0, slog.length - 80); };
   T.syncLog = slog;
   const STUCK_MS = 120000; // مزامنة لم تنتهِ خلال دقيقتين تُعتبر عالقة (كل طلب له مهلة 45 ثانية)
 
-  const ownerOf = (r) => userKey(r.by || (r.c === 'chat.msg' ? r.id.split(':')[2] : '') || '');
+  const ownerOf = (r) => userKey(r.by || '');
   const whoOf = (tok) => { const toks = readTokens(); return Object.keys(toks).find((k) => toks[k].token === tok) || '?'; };
 
-  /** رفع السجلات المعدّلة. كل سجل يُرفع بدخول صاحبه: الخادم يقبل رسالة الدردشة من مرسلها فقط، ويسجّل من عدّل كل سجل.
-   * سجل ليس لصاحبه دخول صالح على هذا الجهاز يُرفع بدخول الجهاز — عدا رسائل الدردشة:
-   * تنتظر (🕓) حتى يدخل صاحبها من جديد، بدل أن تُرفض لأنها أُرسلت باسم شخص آخر.
-   * خادم قديم بدون الدردشة: رسائل الدردشة تنتظر حتى يُحدَّث الخادم بدل أن تُرفض. */
-  async function pushDirty(be, token, onlyChat) {
-    const chatOk = !sync.scopes || sync.scopes.includes('chat');
-    const held = new Set();
+  /** رفع السجلات المعدّلة: كل سجل يُرفع بدخول صاحبه إن كان له دخول صالح على هذا الجهاز (ليُسجَّل من عدّله)،
+   * وإلا بدخول الجهاز. ما يرفضه الخادم لصاحبه يُعاد بدخول الجهاز. */
+  async function pushDirty(be, token) {
     const groups = new Map(); // التوكن ← السجلات
     const add = (tok, r) => { if (!groups.has(tok)) groups.set(tok, []); groups.get(tok).push(r); };
-    // رسائل الدردشة أولاً: لا تتأخر خلف دفعات كبيرة من البيانات الأخرى
-    const isMsg = (r) => (r.c === 'chat.msg' ? 1 : 0);
-    let waitingChat = 0;
-    for (const r of db.dirtyList().sort((a, b) => isMsg(b) - isMsg(a))) {
-      if (r.rejected || (onlyChat && r.c !== 'chat.msg')) continue;
-      if (!chatOk && r.c === 'chat.msg') { waitingChat++; continue; }
-      const owner = ownerOf(r);
-      const tok = auth.tokenFor(owner);
-      if (tok) add(tok, r);
-      else if (r.c === 'chat.msg') held.add(owner);
-      else add(token, r);
+    for (const r of db.dirtyList()) {
+      if (r.rejected) continue;
+      add(auth.tokenFor(ownerOf(r)) || token, r);
     }
-    if (waitingChat) log('دردشة تنتظر تحديث الخادم: ' + waitingChat);
-    if (held.size) log('دردشة بانتظار دخول: ' + [...held].join('، '));
     // دخول الجهاز آخراً: يُعاد معه ما تعذّر رفعه بدخول صاحبه (جلسة منتهية أو صلاحيات تغيّرت)
     const order = [...groups.keys()].filter((t) => t !== token).concat([token]);
     for (const tok of order) {
@@ -383,7 +366,7 @@
           log('رفع ' + payload.length + ' باسم ' + whoOf(tok) + ' ✗ ' + (e.code || '') + ' ' + (e.message || e) + ' (' + (Date.now() - t0) + 'ms)');
           if (e.code !== 'auth' || tok === token) throw e;
           auth.dropToken(tok); // انتهت جلسة صاحب هذه السجلات على هذا الجهاز
-          for (const r of batch.concat(list.splice(0))) { if (r.c === 'chat.msg') held.add(ownerOf(r)); else add(token, r); }
+          for (const r of batch.concat(list.splice(0))) add(token, r);
           break;
         }
         const byId = new Map(payload.map((p) => [p.id, p]));
@@ -392,7 +375,7 @@
           const p = byId.get(x.id);
           if (!p) { unknown++; continue; }
           if (x.ok) { db.markClean(x.id, p.u, x.rev); ok++; }
-          else if (tok !== token && x.code === 'forbidden' && p.c !== 'chat.msg' && db.raw(x.id)) { add(token, db.raw(x.id)); again++; }
+          else if (tok !== token && x.code === 'forbidden' && db.raw(x.id)) { add(token, db.raw(x.id)); again++; }
           else {
             db.markRejected(x.id, x.error || x.code);
             sync.rejected.push({ id: x.id, error: x.error });
@@ -400,11 +383,10 @@
             bad++;
           }
         }
-        log('رفع ' + payload.length + (onlyChat ? ' رسالة' : '') + ' باسم ' + whoOf(tok) + ' ✓' + ok + (bad ? ' ✗' + bad : '') + (again ? ' ↻' + again : '') + (unknown ? ' ?' + unknown : '') + ' (' + (Date.now() - t0) + 'ms)');
+        log('رفع ' + payload.length + ' باسم ' + whoOf(tok) + ' ✓' + ok + (bad ? ' ✗' + bad : '') + (again ? ' ↻' + again : '') + (unknown ? ' ?' + unknown : '') + ' (' + (Date.now() - t0) + 'ms)');
         sync.pushed += batch.length;
       }
     }
-    return held;
   }
 
   let pendingAgain = false;
@@ -424,8 +406,6 @@
     log('مزامنة (' + reason + ') باسم ' + whoOf(token));
     const be = T.backend();
     try {
-      // ---------- 0) رسائل الدردشة أولاً: لا تنتظر تنزيل التغييرات ----------
-      if (db.dirtyList().some((r) => r.c === 'chat.msg' && !r.rejected)) await pushDirty(be, token, true);
       // ---------- 1) سحب التغييرات من الخادم ----------
       let since = Object.assign({}, db.getMeta('since', {}));
       const epoch = db.getMeta('epoch', null);
@@ -442,7 +422,10 @@
           continue;
         }
         if (epoch == null) db.setMeta('epoch', res.epoch);
-        for (const r of res.records) { db.applyRemote(r, full); if (seen) seen.add(r.id); }
+        for (const r of res.records) {
+          if (r.c === 'chat.msg') continue; // الدردشة أُلغيت: لا تُحفظ رسائلها على الأجهزة
+          db.applyRemote(r, full); if (seen) seen.add(r.id);
+        }
         sync.pulled += res.records.length;
         since = Object.assign(since, res.since);
         db.setMeta('since', since);
@@ -458,10 +441,8 @@
           break;
         }
       }
-      // الخادم لا يدعم الدردشة: هل هو قديم (1.0) أم كود جديد اختلط به جزء قديم؟
-      if (sync.scopes && !sync.scopes.includes('chat') && !sync.server) await T.checkServer(be);
       // ---------- 2) رفع التغييرات المحلية ----------
-      sync.held = [...(await pushDirty(be, token, false))];
+      await pushDirty(be, token);
       if (run !== runSeq) return; // بدأت مزامنة أحدث
       sync.status = 'ok';
       sync.error = '';
@@ -484,49 +465,36 @@
     }
   };
 
-  /** إصدار الخادم وهل الدردشة مفعّلة في كوده (للتنبيهات والتقرير) */
+  /** إصدار الخادم (لتقرير المزامنة) */
   T.checkServer = async function (be) {
     try {
       const r = await (be || T.backend()).ping();
-      sync.server = { version: r.version || '', chat: r.chat };
-      log('إصدار الخادم ' + r.version + (r.chat === true ? ' — الدردشة مفعّلة' : ' — الدردشة غير مفعّلة'));
+      sync.server = { version: r.version || '' };
+      log('إصدار الخادم ' + r.version);
     } catch (e) { /* يُعاد لاحقاً */ }
     return sync.server;
   };
-  /** حالة كود الخادم: ok | old (إصدار 1.0) | mixed (إصدار جديد لكن بقي جزء من الكود القديم) | null (غير معروف) */
-  T.serverCode = function () {
-    if (sync.scopes && sync.scopes.includes('chat')) return 'ok';
-    const sv = sync.server;
-    if (!sync.scopes || !sv) return null;
-    const [a, b] = String(sv.version || '0').split('.').map(Number);
-    return a > 1 || (a === 1 && b >= 1) ? 'mixed' : 'old';
-  };
-  T.SERVER_FIX = 'افتح ملف Google Sheets ← الإضافات ← Apps Script ← اضغط داخل الكود ← Ctrl+A ← Delete حتى يصبح فارغاً تماماً ← الصق Code.gs الجديد ← 💾 حفظ ← شغّل setup (يجب أن تظهر «الدردشة مفعّلة ✓») ← نشر ← إدارة عمليات النشر ← ✏️ تعديل ← إصدار جديد ← نشر.';
 
-  /** تقرير نصي عن حالة الإرسال على هذا الجهاز (يُنسخ ويُرسل للمساعدة عند أي مشكلة) */
+  /** تقرير نصي عن حالة المزامنة على هذا الجهاز (يُنسخ ويُرسل للمساعدة عند أي مشكلة) */
   T.syncReport = function () {
     const u = session.user;
     const me = u ? userKey(u.username) : '';
     const url = device.serverUrl || '';
     const st = sync.running ? sync.status + ' (جارية منذ ' + Math.round((Date.now() - sync.startedAt) / 1000) + ' ث)' : sync.status;
     const dirty = db.dirtyList();
-    const msgs = dirty.filter((r) => r.c === 'chat.msg');
     const ua = navigator.userAgent || '';
     const os = (/Android [\d.]+|iPhone OS [\d_]+|iPad|Windows NT [\d.]+|Mac OS X [\d_]+|Linux/.exec(ua) || ['?'])[0].replace(/_/g, '.');
     const br = (/(Edg|SamsungBrowser|CriOS|FxiOS|Firefox|Chrome|Version)\/[\d.]+/.exec(ua) || ['?'])[0];
     const lines = [
-      'تقرير الإرسال — تاج الصحة ' + APP_VERSION,
+      'تقرير المزامنة — تاج الصحة ' + APP_VERSION,
       'الوقت: ' + new Date().toLocaleString('en-GB') + ' | ' + os + ' | ' + br + (isDesktop ? ' | برنامج الكمبيوتر' : '') + ' | ' + (navigator.onLine ? 'متصل بالإنترنت' : 'بدون إنترنت'),
       'الجهاز: ' + (device.mode === 'shared' ? 'مشترك' : 'شخصي') + ' — ' + (device.deviceName || '-'),
-      'الخادم: ' + (url ? '…' + url.slice(-12) : 'محلي') + (url && url === device.cfgUrl ? ' (الثابت)' : url ? ' (مخصص)' : '') + (sync.server ? ' | الإصدار ' + sync.server.version + ' | الدردشة في كود الخادم: ' + (sync.server.chat === true ? 'مفعّلة' : 'غير مفعّلة') : '') + ({ mixed: ' | ⚠️ كود الخادم مختلط بكود قديم', old: ' | ⚠️ كود الخادم قديم' }[T.serverCode()] || ''),
+      'الخادم: ' + (url ? '…' + url.slice(-12) : 'محلي') + (url && url === device.cfgUrl ? ' (الثابت)' : url ? ' (مخصص)' : '') + (sync.server ? ' | الإصدار ' + sync.server.version : ''),
       'المستخدم: ' + (u ? JSON.stringify(u.username) + (session.offline ? ' (دخول بدون إنترنت)' : '') : '-') + ' | دخول صالح على الجهاز: ' + (me && auth.tokenFor(me) ? 'نعم' : 'لا') + ' | دخولات محفوظة: ' + Object.keys(readTokens()).join('، '),
       'المزامنة: ' + st + ' | آخر نجاح: ' + (sync.lastOk ? hhmmss(sync.lastOk) : '-') + (sync.error ? ' | ' + sync.error : ''),
-      'نطاقات الخادم: ' + (sync.scopes ? sync.scopes.join(',') : '-') + ' | بانتظار الرفع: ' + dirty.length + ' (دردشة ' + msgs.length + '، مرفوضة ' + dirty.filter((r) => r.rejected).length + ')' + (sync.held.length ? ' | بانتظار دخول: ' + sync.held.join('، ') : ''),
+      'نطاقات الخادم: ' + (sync.scopes ? sync.scopes.join(',') : '-') + ' | بانتظار الرفع: ' + dirty.length + ' (مرفوضة ' + dirty.filter((r) => r.rejected).length + ')',
     ];
-    for (const r of msgs.slice(-5)) {
-      const own = ownerOf(r);
-      lines.push('• ' + r.id.split(':').slice(1, 3).join(':') + ' ' + hhmmss(r.u) + ' صاحبها=' + (own || '؟') + ' دخوله=' + (auth.tokenFor(own) ? 'نعم' : 'لا') + (r.rejected ? ' رُفضت: ' + r.rejected : ''));
-    }
+    for (const r of dirty.filter((x) => x.rejected).slice(-5)) lines.push('• ' + r.id.split(':').slice(0, 3).join(':') + ' رُفض: ' + r.rejected);
     lines.push('— آخر العمليات —');
     for (const l of slog.slice(-25)) lines.push(l);
     return lines.join('\n');

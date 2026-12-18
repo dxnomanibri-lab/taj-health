@@ -258,7 +258,6 @@
         <div class="tabs">
           <button :class="{active: tab==='hours'}" @click="tab='hours'">🕘 ساعات عملي</button>
           <button :class="{active: tab==='info'}" @click="tab='info'">📢 التعليمات <span v-if="notes.length" class="badge">{{ notes.length }}</span></button>
-          <button :class="{active: tab==='chat'}" @click="tab='chat'">💬 الدردشة <span v-if="chatUnread" class="badge bad">{{ chatUnread }}</span></button>
           <button :class="{active: tab==='me'}" @click="tab='me'">👤 معلوماتي</button>
         </div>
         <div v-if="tab==='hours'">
@@ -272,7 +271,6 @@
             <div class="body">{{ n.d.body }}</div>
           </div>
         </div>
-        <div v-if="tab==='chat'" class="card home-panel chat-card"><ChatPanel embed></ChatPanel></div>
         <div v-if="tab==='me'" class="card">
           <div class="form-grid">
             <div><div class="muted small">الاسم</div><div class="bold">{{ me.name }}</div></div>
@@ -290,7 +288,6 @@
     setup() {
       const ym = ref(U.thisMonth());
       const tab = ref(T.route.query.tab || 'hours');
-      const chatUnread = computed(() => { void T.db.ver['chat.msg']; return T.chat.totalUnread(); });
       const me = computed(() => { const u = T.session.user || {}; const s = T.db.get('sys.staff:' + U.normalizeUser(u.username)); return Object.assign({}, u, s ? s.d : {}); });
       const monthTotal = computed(() => { void T.db.ver['att.days']; return T.att.total(me.value.username, 'month', ym.value); });
       const days = computed(() => { void T.db.ver['att.days']; return T.att.daysWorked(me.value.username, 'month', ym.value); });
@@ -298,7 +295,7 @@
       const notes = computed(() => U.sortBy(T.db.list('sys.notes').filter((n) => !n.d.to || !n.d.to.length || n.d.to.includes(U.normalizeUser(me.value.username))), (n) => (n.d.pinned ? 0 : 1) + '-' + (1e13 - (n.d.at || 0))));
       const roleName = computed(() => T.cfg.value.general.roles[me.value.role] || '');
       const schedule = computed(() => { const sc = me.value.schedule || {}; return U.DAY_NAMES.map((d, i) => ({ d, v: sc[i] })).filter((x) => x.v); });
-      return { ym, tab, chatUnread, me, monthTotal, days, lastTotal, notes, roleName, schedule, U, T };
+      return { ym, tab, me, monthTotal, days, lastTotal, notes, roleName, schedule, U, T };
     },
   };
 })();

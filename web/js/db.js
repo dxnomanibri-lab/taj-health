@@ -301,18 +301,22 @@
 
     /** حذف بيانات نطاق معين من هذا الجهاز (مثلاً بيانات المدير من جهاز مشترك) */
     purgeScope(scope) { DB.purgeWhere((r) => r.c.split('.')[0] === scope); },
-    /** حذف سجلات (غير المعلقة للرفع) من هذا الجهاز فقط */
-    purgeWhere(fn) {
+    /** حذف سجلات من هذا الجهاز فقط (لا يُرسل للخادم). المعلقة للرفع تبقى إلا مع force */
+    purgeWhere(fn, force) {
+      let n = 0;
       for (const [id, r] of Array.from(map.entries())) {
-        if (fn(r) && !r.dirty) {
+        if (fn(r) && (force || !r.dirty)) {
+          if (r.dirty) ver.__dirty++;
           map.delete(id);
           const s = byCol.get(r.c);
           if (s) s.delete(id);
           queue.set(id, { id, __purge: true });
           bump(r.c);
+          n++;
         }
       }
-      scheduleFlush();
+      if (n) scheduleFlush();
+      return n;
     },
     /** إزالة السجلات التي لم تعد موجودة على الخادم بعد مزامنة كاملة */
     dropUnseen(seen, scopes) {

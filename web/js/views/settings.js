@@ -3,8 +3,42 @@
   'use strict';
   const T = window.T;
   const U = T.U;
-  const { ref, reactive, computed, watch, onMounted } = Vue;
+  const { ref, reactive, computed, watch, onMounted, onBeforeUnmount } = Vue;
   const C = T.components;
+
+  /** تقرير المزامنة: حالة رفع وتنزيل البيانات على هذا الجهاز (يُنسخ ويُرسل للدعم عند أي مشكلة) */
+  C.SyncReport = {
+    emits: ['close'],
+    template: `
+      <Modal title="🩺 تقرير المزامنة" @close="$emit('close')">
+        <p class="muted small" style="margin-top:0">يوضح حالة المزامنة على هذا الجهاز. إذا بقيت البيانات «بانتظار المزامنة» اضغط «نسخ التقرير» وأرسله للدعم.</p>
+        <pre class="report-pre">{{ text }}</pre>
+        <template #foot>
+          <button class="btn primary" @click="copy">📋 نسخ التقرير</button>
+          <button class="btn" @click="again">🔄 إعادة المحاولة الآن</button>
+          <button class="btn ghost" @click="$emit('close')">إغلاق</button>
+        </template>
+      </Modal>`,
+    setup() {
+      const text = ref(T.syncReport());
+      if (T.isRemote()) T.checkServer().then(() => { text.value = T.syncReport(); });
+      const t = setInterval(() => { text.value = T.syncReport(); }, 1500);
+      onBeforeUnmount(() => clearInterval(t));
+      const again = () => { T.db.clearRejected(); T.sync.now('report'); T.toast('جارٍ إعادة المحاولة…', 'info', 1500); setTimeout(() => { text.value = T.syncReport(); }, 300); };
+      const copy = async () => {
+        const v = T.syncReport();
+        try { await navigator.clipboard.writeText(v); T.toast('تم نسخ التقرير ✓ — الصقه في رسالة'); return; } catch (e) { /* نسخ بديل */ }
+        const ta = document.createElement('textarea');
+        ta.value = v; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { /* */ }
+        ta.remove();
+        T.toast(ok ? 'تم نسخ التقرير ✓ — الصقه في رسالة' : 'تعذّر النسخ — صوّر الشاشة بدلاً من ذلك', ok ? 'ok' : 'bad');
+      };
+      return { text, copy, again };
+    },
+  };
 
   const GEN_FIELDS = [
     { g: 'الهوية', k: 'orgName', l: 'اسم المؤسسة' },
@@ -502,7 +536,7 @@
           <div class="row" style="margin-top:1rem">
             <button class="btn primary" @click="showConnect=true">🔗 تغيير رابط الخادم / نوع الجهاز</button>
             <button v-if="T.isRemote()" class="btn" @click="T.sync.now('manual')">🔄 مزامنة الآن</button>
-            <button v-if="T.isRemote()" class="btn ghost" @click="showReport=true">🩺 تقرير الإرسال</button>
+            <button v-if="T.isRemote()" class="btn ghost" @click="showReport=true">🩺 تقرير المزامنة</button>
           </div>
           <SyncReport v-if="showReport" @close="showReport=false"></SyncReport>
           <div v-if="T.sync.error" class="small bad" style="margin-top:.5rem">{{ T.sync.error }}</div>
@@ -658,7 +692,7 @@
             <label class="field">القفل التلقائي (دقائق)<input class="input num" type="number" v-model.number="T.device.autoLockMin" placeholder="حسب الإعداد العام"></label>
           </div>
           <button class="btn" style="margin-top:.8rem" @click="showConnect=true">🔗 الربط ونوع الجهاز</button>
-          <button v-if="T.isRemote()" class="btn ghost" style="margin-top:.8rem" @click="showReport=true">🩺 تقرير الإرسال</button>
+          <button v-if="T.isRemote()" class="btn ghost" style="margin-top:.8rem" @click="showReport=true">🩺 تقرير المزامنة</button>
           <SyncReport v-if="showReport" @close="showReport=false"></SyncReport>
           <button class="btn" style="margin-top:.8rem" @click="showInstall=true">📲 تثبيت كتطبيق</button>
         </div>

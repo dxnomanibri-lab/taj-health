@@ -79,9 +79,7 @@
         testing.value = true; result.value = null;
         try {
           const r = await new T.RemoteBackend(url.value).ping();
-          const [a, b] = String(r.version || '0').split('.').map(Number);
-          if (r.chat === true || !(a > 1 || (a === 1 && b >= 1))) result.value = { ok: r.chat === true, msg: (r.chat === true ? '✓ متصل — ' : '⚠️ متصل لكن الخادم قديم (لا يدعم الدردشة) — ') + (r.name || 'الخادم') + ' (الإصدار ' + r.version + ')' + (r.chat === true ? ' — الدردشة مفعّلة ✓' : '') };
-          else result.value = { ok: false, msg: '⚠️ متصل (الإصدار ' + r.version + ') لكن الدردشة غير مفعّلة: ما زال جزء من الكود القديم في Apps Script — احذف كل الكود والصق Code.gs الجديد' };
+          result.value = { ok: true, msg: '✓ متصل — ' + (r.name || 'الخادم') + ' (الإصدار ' + r.version + ')' };
         } catch (e) { result.value = { ok: false, msg: '✗ ' + e.message }; }
         testing.value = false;
       };

@@ -75,7 +75,7 @@
     });
   }
 
-  /** التعليمات والإعلانات (بطاقة في الرئيسية بجانب الدردشة) */
+  /** التعليمات والإعلانات (بطاقة في رئيسية كل واجهة) */
   C.NotesPanel = {
     props: { ws: Object },
     template: `
@@ -109,9 +109,14 @@
             <div class="hello">{{ greet }}، {{ firstName }} 👋</div>
             <div class="muted">{{ ws.icon }} {{ ws.name }} — {{ U.fmtDate(U.today(), true) }}</div>
           </div>
-          <a v-if="T.auth.isAdmin()" class="btn sm ghost" :href="'#/ws/mgr/p/page.settings?tab=ws&key=' + ws.key">⚙️ تخصيص الواجهة</a>
+          <div v-if="isMgr" class="hero-actions">
+            <a class="btn primary" href="#/ws/mgr/p/page.reports">📄 تقرير الشهر</a>
+            <a v-if="T.auth.canPage('page.notes')" class="btn" href="#/ws/mgr/p/page.notes">📢 إعلان للموظفين</a>
+            <a v-if="T.auth.isAdmin()" class="btn ghost hide-sm" :href="'#/ws/mgr/p/page.settings?tab=ws&key=' + ws.key" title="تخصيص الواجهة">⚙️</a>
+          </div>
+          <a v-else-if="T.auth.isAdmin()" class="btn sm ghost" :href="'#/ws/mgr/p/page.settings?tab=ws&key=' + ws.key">⚙️ تخصيص الواجهة</a>
         </div>
-        <ManagerOverview v-if="isMgr"></ManagerOverview>
+        <ManagerOverview v-if="isMgr" :ws="ws"></ManagerOverview>
         <ClockCard v-if="showClock" :shop="ws.key" compact style="margin-bottom:1rem"></ClockCard>
         <div v-if="isMgr" class="section-title">🗂️ الأقسام</div>
         <div :class="isMgr ? 'sections' : 'tiles'">
@@ -120,9 +125,8 @@
             <span class="txt"><span class="nm">{{ t.name }}</span><span v-if="t.sub" class="sub">{{ t.sub }}</span></span>
           </a>
         </div>
-        <div class="home-bottom">
+        <div v-if="!isMgr" class="home-bottom single">
           <NotesPanel :ws="ws"></NotesPanel>
-          <div class="card home-panel chat-card"><ChatPanel embed :room="T.chat.unread(ws.key) ? ws.key : 'all'"></ChatPanel></div>
         </div>
       </div>`,
     setup(p) {
@@ -136,16 +140,10 @@
 
   /** نظرة عامة للمدير: أرقام اليوم والشهر، إجراءات سريعة، تنبيهات */
   C.ManagerOverview = {
+    props: { ws: Object },
     template: `
       <div class="mgr-overview">
-        <div class="quick-actions">
-          <a class="qa" href="#/ws/mgr/p/page.reports"><span>📄</span>تقرير الشهر</a>
-          <a class="qa" href="#/ws/mgr/p/page.dashboard"><span>📊</span>لوحة المعلومات</a>
-          <a v-if="T.mod('mgr.invoices')" class="qa" href="#/ws/mgr/m/mgr.invoices"><span>📑</span>فاتورة شراء</a>
-          <a class="qa" href="#/ws/mgr/p/page.notes"><span>📢</span>إعلان للموظفين</a>
-          <a v-if="T.auth.isAdmin()" class="qa" href="#/ws/mgr/p/page.users"><span>👥</span>المستخدمون</a>
-          <a class="qa" href="#/ws/mgr/p/page.hours"><span>🕘</span>ساعات العمل</a>
-        </div>
+        <div class="section-title">📈 اليوم <a class="more" href="#/ws/mgr/p/page.dashboard">لوحة المعلومات ←</a></div>
         <div class="kpi-row">
           <div v-for="k in kpis" :key="k.label" class="kpi" :style="{'--c': k.color}">
             <div class="l">{{ k.icon }} {{ k.label }}</div>
@@ -159,12 +157,19 @@
             <div class="s ellipsis">{{ onShift.length ? onShift.map(x => x.staff.name.split(' ')[0]).join('، ') : 'لا أحد حالياً' }}</div>
           </div>
         </div>
-        <div v-if="alerts.length" class="card alerts-card">
-          <div v-for="(a, i) in alerts" :key="i" class="alert-item">
-            <span class="badge" :class="a.type">{{ a.type==='bad' ? '!' : a.type==='warn' ? '⚠' : 'ℹ' }}</span>
-            <div class="grow"><div class="bold small">{{ a.title }}</div><div class="muted tiny">{{ a.text }}</div></div>
-            <a v-if="a.href" class="btn sm ghost" :href="a.href">عرض</a>
+        <div class="mgr-split">
+          <div class="card home-panel">
+            <div class="panel-head"><h3>🔔 تنبيهات</h3><span v-if="alerts.length" class="badge">{{ alerts.length }}</span></div>
+            <div class="panel-body alerts-body">
+              <div v-if="!alerts.length" class="empty small"><div class="big">✅</div>لا توجد تنبيهات — كل شيء على ما يرام</div>
+              <div v-for="(a, i) in alerts" :key="i" class="alert-item">
+                <span class="badge" :class="a.type">{{ a.type==='bad' ? '!' : a.type==='warn' ? '⚠' : 'ℹ' }}</span>
+                <div class="grow"><div class="bold small">{{ a.title }}</div><div class="muted tiny">{{ a.text }}</div></div>
+                <a v-if="a.href" class="btn sm ghost" :href="a.href">عرض</a>
+              </div>
+            </div>
           </div>
+          <NotesPanel :ws="ws"></NotesPanel>
         </div>
       </div>`,
     setup() {
