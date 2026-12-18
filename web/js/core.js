@@ -4,7 +4,7 @@
   const T = (window.T = window.T || {});
   const { reactive, computed, watch } = Vue;
   const U = T.U, F = T.F, db = T.db;
-  const APP_VERSION = '1.1.2';
+  const APP_VERSION = '1.1.3';
   T.APP_VERSION = APP_VERSION;
 
   // ============================== إعدادات هذا الجهاز ==============================
@@ -322,6 +322,7 @@
     status: 'idle', // idle | syncing | ok | offline | error | auth | local
     lastOk: db.getMeta ? 0 : 0,
     lastTry: 0,
+    startedAt: 0, // بداية المزامنة الجارية (لاكتشاف مزامنة عالقة)
     error: '',
     running: false,
     pulled: 0,
@@ -333,24 +334,106 @@
   T.sync = sync;
   T.pending = computed(() => db.dirtyCount());
 
+  // سجل مختصر لآخر عمليات المزامنة — يظهر في «تقرير الإرسال» لمعرفة سبب أي تأخير على جهاز بعينه
+  const slog = [];
+  const hhmmss = (t) => { const d = new Date(t); return [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':'); };
+  const log = (m) => { slog.push(hhmmss(Date.now()) + ' ' + m); if (slog.length > 80) slog.splice(0, slog.length - 80); };
+  T.syncLog = slog;
+  const STUCK_MS = 120000; // مزامنة لم تنتهِ خلال دقيقتين تُعتبر عالقة (كل طلب له مهلة 45 ثانية)
+
+  const ownerOf = (r) => userKey(r.by || (r.c === 'chat.msg' ? r.id.split(':')[2] : '') || '');
+  const whoOf = (tok) => { const toks = readTokens(); return Object.keys(toks).find((k) => toks[k].token === tok) || '?'; };
+
+  /** رفع السجلات المعدّلة. كل سجل يُرفع بدخول صاحبه: الخادم يقبل رسالة الدردشة من مرسلها فقط، ويسجّل من عدّل كل سجل.
+   * سجل ليس لصاحبه دخول صالح على هذا الجهاز يُرفع بدخول الجهاز — عدا رسائل الدردشة:
+   * تنتظر (🕓) حتى يدخل صاحبها من جديد، بدل أن تُرفض لأنها أُرسلت باسم شخص آخر.
+   * خادم قديم بدون الدردشة: رسائل الدردشة تنتظر حتى يُحدَّث الخادم بدل أن تُرفض. */
+  async function pushDirty(be, token, onlyChat) {
+    const chatOk = !sync.scopes || sync.scopes.includes('chat');
+    const held = new Set();
+    const groups = new Map(); // التوكن ← السجلات
+    const add = (tok, r) => { if (!groups.has(tok)) groups.set(tok, []); groups.get(tok).push(r); };
+    // رسائل الدردشة أولاً: لا تتأخر خلف دفعات كبيرة من البيانات الأخرى
+    const isMsg = (r) => (r.c === 'chat.msg' ? 1 : 0);
+    let waitingChat = 0;
+    for (const r of db.dirtyList().sort((a, b) => isMsg(b) - isMsg(a))) {
+      if (r.rejected || (onlyChat && r.c !== 'chat.msg')) continue;
+      if (!chatOk && r.c === 'chat.msg') { waitingChat++; continue; }
+      const owner = ownerOf(r);
+      const tok = auth.tokenFor(owner);
+      if (tok) add(tok, r);
+      else if (r.c === 'chat.msg') held.add(owner);
+      else add(token, r);
+    }
+    if (waitingChat) log('دردشة تنتظر تحديث الخادم: ' + waitingChat);
+    if (held.size) log('دردشة بانتظار دخول: ' + [...held].join('، '));
+    // دخول الجهاز آخراً: يُعاد معه ما تعذّر رفعه بدخول صاحبه (جلسة منتهية أو صلاحيات تغيّرت)
+    const order = [...groups.keys()].filter((t) => t !== token).concat([token]);
+    for (const tok of order) {
+      const list = groups.get(tok) || [];
+      while (list.length) {
+        const batch = list.splice(0, 300);
+        const payload = batch.map((r) => ({ id: r.id, c: r.c, d: r.d, u: r.u, del: r.del ? 1 : 0, by: r.by }));
+        const t0 = Date.now();
+        let res;
+        try {
+          res = await be.push(tok, payload);
+        } catch (e) {
+          log('رفع ' + payload.length + ' باسم ' + whoOf(tok) + ' ✗ ' + (e.code || '') + ' ' + (e.message || e) + ' (' + (Date.now() - t0) + 'ms)');
+          if (e.code !== 'auth' || tok === token) throw e;
+          auth.dropToken(tok); // انتهت جلسة صاحب هذه السجلات على هذا الجهاز
+          for (const r of batch.concat(list.splice(0))) { if (r.c === 'chat.msg') held.add(ownerOf(r)); else add(token, r); }
+          break;
+        }
+        const byId = new Map(payload.map((p) => [p.id, p]));
+        let ok = 0, bad = 0, again = 0, unknown = 0;
+        for (const x of res.results || []) {
+          const p = byId.get(x.id);
+          if (!p) { unknown++; continue; }
+          if (x.ok) { db.markClean(x.id, p.u, x.rev); ok++; }
+          else if (tok !== token && x.code === 'forbidden' && p.c !== 'chat.msg' && db.raw(x.id)) { add(token, db.raw(x.id)); again++; }
+          else {
+            db.markRejected(x.id, x.error || x.code);
+            sync.rejected.push({ id: x.id, error: x.error });
+            if (bad < 3) log('رفض: ' + x.id.split(':').slice(0, 3).join(':') + ' — ' + (x.error || x.code));
+            bad++;
+          }
+        }
+        log('رفع ' + payload.length + (onlyChat ? ' رسالة' : '') + ' باسم ' + whoOf(tok) + ' ✓' + ok + (bad ? ' ✗' + bad : '') + (again ? ' ↻' + again : '') + (unknown ? ' ?' + unknown : '') + ' (' + (Date.now() - t0) + 'ms)');
+        sync.pushed += batch.length;
+      }
+    }
+    return held;
+  }
+
   let pendingAgain = false;
+  let runSeq = 0;
   sync.now = async function (reason) {
     if (!T.isRemote()) { sync.status = 'local'; return; }
     const token = auth.syncToken();
-    if (!token) { sync.status = 'auth'; sync.error = 'سجّل الدخول لاستئناف المزامنة'; return; }
-    if (sync.running) { pendingAgain = true; return; }
+    if (!token) { sync.status = 'auth'; sync.error = 'سجّل الدخول لاستئناف المزامنة'; log('مزامنة (' + reason + '): لا يوجد دخول صالح على الجهاز'); return; }
+    if (sync.running) {
+      if (Date.now() - sync.startedAt < STUCK_MS) { pendingAgain = true; return; }
+      log('المزامنة السابقة عالقة منذ ' + Math.round((Date.now() - sync.startedAt) / 1000) + ' ث — بدء من جديد');
+    }
+    const run = ++runSeq;
     sync.running = true;
     sync.status = 'syncing';
-    sync.lastTry = Date.now();
+    sync.lastTry = sync.startedAt = Date.now();
+    log('مزامنة (' + reason + ') باسم ' + whoOf(token));
     const be = T.backend();
     try {
+      // ---------- 0) رسائل الدردشة أولاً: لا تنتظر تنزيل التغييرات ----------
+      if (db.dirtyList().some((r) => r.c === 'chat.msg' && !r.rejected)) await pushDirty(be, token, true);
       // ---------- 1) سحب التغييرات من الخادم ----------
       let since = Object.assign({}, db.getMeta('since', {}));
       const epoch = db.getMeta('epoch', null);
       let full = false;
       let seen = null;
       for (let guard = 0; guard < 200; guard++) {
+        const t0 = Date.now();
         const res = await be.pull(token, since, 2500);
+        log('تنزيل ' + res.records.length + (res.more ? ' (+المزيد)' : '') + ' (' + (Date.now() - t0) + 'ms)');
         if (epoch != null && res.epoch !== epoch && !full) {
           // تم ضغط قاعدة البيانات على الخادم: مزامنة كاملة
           full = true; seen = new Set(); since = {};
@@ -375,61 +458,15 @@
         }
       }
       // ---------- 2) رفع التغييرات المحلية ----------
-      // كل سجل يُرفع بدخول صاحبه: الخادم يقبل رسالة الدردشة من مرسلها فقط، ويسجّل من عدّل كل سجل.
-      // سجل ليس لصاحبه دخول صالح على هذا الجهاز يُرفع بدخول الجهاز — عدا رسائل الدردشة:
-      // تنتظر (🕓) حتى يدخل صاحبها من جديد، بدل أن تُرفض لأنها أُرسلت باسم شخص آخر.
-      // خادم قديم بدون الدردشة: رسائل الدردشة تنتظر حتى يُحدَّث الخادم بدل أن تُرفض.
-      const chatOk = !sync.scopes || sync.scopes.includes('chat');
-      const ownerOf = (r) => userKey(r.by || (r.c === 'chat.msg' ? r.id.split(':')[2] : '') || '');
-      const held = new Set();
-      const groups = new Map(); // التوكن ← السجلات
-      const add = (tok, r) => { if (!groups.has(tok)) groups.set(tok, []); groups.get(tok).push(r); };
-      // رسائل الدردشة أولاً: لا تتأخر خلف دفعات كبيرة من البيانات الأخرى
-      const isMsg = (r) => (r.c === 'chat.msg' ? 1 : 0);
-      for (const r of db.dirtyList().sort((a, b) => isMsg(b) - isMsg(a))) {
-        if (r.rejected || (!chatOk && r.c === 'chat.msg')) continue;
-        const owner = ownerOf(r);
-        const tok = auth.tokenFor(owner);
-        if (tok) add(tok, r);
-        else if (r.c === 'chat.msg') held.add(owner);
-        else add(token, r);
-      }
-      // دخول الجهاز آخراً: يُعاد معه ما تعذّر رفعه بدخول صاحبه (جلسة منتهية أو صلاحيات تغيّرت)
-      const order = [...groups.keys()].filter((t) => t !== token).concat([token]);
-      for (const tok of order) {
-        const list = groups.get(tok) || [];
-        while (list.length) {
-          const batch = list.splice(0, 300);
-          const payload = batch.map((r) => ({ id: r.id, c: r.c, d: r.d, u: r.u, del: r.del ? 1 : 0, by: r.by }));
-          let res;
-          try {
-            res = await be.push(tok, payload);
-          } catch (e) {
-            if (e.code !== 'auth' || tok === token) throw e;
-            auth.dropToken(tok); // انتهت جلسة صاحب هذه السجلات على هذا الجهاز
-            for (const r of batch.concat(list.splice(0))) { if (r.c === 'chat.msg') held.add(ownerOf(r)); else add(token, r); }
-            break;
-          }
-          const byId = new Map(payload.map((p) => [p.id, p]));
-          for (const x of res.results) {
-            const p = byId.get(x.id);
-            if (!p) continue;
-            if (x.ok) db.markClean(x.id, p.u, x.rev);
-            else if (tok !== token && x.code === 'forbidden' && p.c !== 'chat.msg' && db.raw(x.id)) add(token, db.raw(x.id));
-            else {
-              db.markRejected(x.id, x.error || x.code);
-              sync.rejected.push({ id: x.id, error: x.error });
-            }
-          }
-          sync.pushed += batch.length;
-        }
-      }
-      sync.held = [...held];
+      sync.held = [...(await pushDirty(be, token, false))];
+      if (run !== runSeq) return; // بدأت مزامنة أحدث
       sync.status = 'ok';
       sync.error = '';
       sync.lastOk = Date.now();
       db.setMeta('lastSync', sync.lastOk);
     } catch (e) {
+      log('خطأ: ' + (e.code || '') + ' ' + (e.message || String(e)));
+      if (run !== runSeq) return;
       if (e.code === 'network') { sync.status = 'offline'; sync.error = 'لا يوجد اتصال — البيانات محفوظة على الجهاز وسترفع تلقائياً'; }
       else if (e.code === 'auth') {
         auth.dropToken(token);
@@ -437,9 +474,40 @@
         sync.error = 'انتهت الجلسة — سجّل الدخول مرة أخرى للمزامنة';
       } else { sync.status = 'error'; sync.error = e.message || String(e); }
     } finally {
-      sync.running = false;
-      if (pendingAgain) { pendingAgain = false; setTimeout(() => sync.now('again'), 300); }
+      if (run === runSeq) {
+        sync.running = false;
+        if (pendingAgain) { pendingAgain = false; setTimeout(() => sync.now('again'), 300); }
+      }
     }
+  };
+
+  /** تقرير نصي عن حالة الإرسال على هذا الجهاز (يُنسخ ويُرسل للمساعدة عند أي مشكلة) */
+  T.syncReport = function () {
+    const u = session.user;
+    const me = u ? userKey(u.username) : '';
+    const url = device.serverUrl || '';
+    const st = sync.running ? sync.status + ' (جارية منذ ' + Math.round((Date.now() - sync.startedAt) / 1000) + ' ث)' : sync.status;
+    const dirty = db.dirtyList();
+    const msgs = dirty.filter((r) => r.c === 'chat.msg');
+    const ua = navigator.userAgent || '';
+    const os = (/Android [\d.]+|iPhone OS [\d_]+|iPad|Windows NT [\d.]+|Mac OS X [\d_]+|Linux/.exec(ua) || ['?'])[0].replace(/_/g, '.');
+    const br = (/(Edg|SamsungBrowser|CriOS|FxiOS|Firefox|Chrome|Version)\/[\d.]+/.exec(ua) || ['?'])[0];
+    const lines = [
+      'تقرير الإرسال — تاج الصحة ' + APP_VERSION,
+      'الوقت: ' + new Date().toLocaleString('en-GB') + ' | ' + os + ' | ' + br + (isDesktop ? ' | برنامج الكمبيوتر' : '') + ' | ' + (navigator.onLine ? 'متصل بالإنترنت' : 'بدون إنترنت'),
+      'الجهاز: ' + (device.mode === 'shared' ? 'مشترك' : 'شخصي') + ' — ' + (device.deviceName || '-'),
+      'الخادم: ' + (url ? '…' + url.slice(-12) : 'محلي') + (url && url === device.cfgUrl ? ' (الثابت)' : url ? ' (مخصص)' : ''),
+      'المستخدم: ' + (u ? JSON.stringify(u.username) + (session.offline ? ' (دخول بدون إنترنت)' : '') : '-') + ' | دخول صالح على الجهاز: ' + (me && auth.tokenFor(me) ? 'نعم' : 'لا') + ' | دخولات محفوظة: ' + Object.keys(readTokens()).join('، '),
+      'المزامنة: ' + st + ' | آخر نجاح: ' + (sync.lastOk ? hhmmss(sync.lastOk) : '-') + (sync.error ? ' | ' + sync.error : ''),
+      'نطاقات الخادم: ' + (sync.scopes ? sync.scopes.join(',') : '-') + ' | بانتظار الرفع: ' + dirty.length + ' (دردشة ' + msgs.length + '، مرفوضة ' + dirty.filter((r) => r.rejected).length + ')' + (sync.held.length ? ' | بانتظار دخول: ' + sync.held.join('، ') : ''),
+    ];
+    for (const r of msgs.slice(-5)) {
+      const own = ownerOf(r);
+      lines.push('• ' + r.id.split(':').slice(1, 3).join(':') + ' ' + hhmmss(r.u) + ' صاحبها=' + (own || '؟') + ' دخوله=' + (auth.tokenFor(own) ? 'نعم' : 'لا') + (r.rejected ? ' رُفضت: ' + r.rejected : ''));
+    }
+    lines.push('— آخر العمليات —');
+    for (const l of slog.slice(-25)) lines.push(l);
+    return lines.join('\n');
   };
 
   function refreshUser(u) {
@@ -457,7 +525,8 @@
     clearInterval(syncTimer);
     const loop = () => {
       const sec = Math.max(5, +cfg.value.general.syncSeconds || 15);
-      syncTimer = setTimeout(async () => { if (!document.hidden || isDesktop) await sync.now('timer'); loop(); }, sec * 1000);
+      // لا ننتظر انتهاء المزامنة: إن علِقت تُعاد بعد مهلة بدل أن يتوقف المؤقت للأبد
+      syncTimer = setTimeout(() => { if (!document.hidden || isDesktop) sync.now('timer'); loop(); }, sec * 1000);
     };
     loop();
     watch(() => db.ver.__dirty, () => { if (T.pending.value > 0) kick(); });

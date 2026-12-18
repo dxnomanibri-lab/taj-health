@@ -68,6 +68,7 @@
     send(room, text, mediaInfo) {
       text = String(text || '').trim().slice(0, MAX_LEN);
       if ((!text && !mediaInfo) || !T.session.user || !chat.canRoom(room)) return null;
+      if (!me()) { T.toast('تعذّر تحديد اسم المستخدم — سجّل الخروج ثم الدخول مرة أخرى', 'bad', 6000); return null; }
       const id = COL + ':' + room + ':' + me() + ':' + Date.now().toString(36) + U.uid().slice(-5);
       const d = { room, text, at: Date.now(), name: T.session.user.name || T.session.user.username };
       if (mediaInfo) d.media = mediaInfo;
@@ -137,7 +138,7 @@
           </div>
           <slot name="head"></slot>
         </div>
-        <div v-if="notice" class="chat-notice">{{ notice }}</div>
+        <div v-if="notice" class="chat-notice" :class="{ tap: noticeTap }" @click="noticeTap && (report = true)">{{ notice }}</div>
         <div class="chat-body" ref="body" @scroll="onScroll">
           <div v-if="!items.length" class="empty small">لا توجد رسائل في «{{ roomName }}» بعد — ابدأ المحادثة 👋</div>
           <template v-for="m in items" :key="m.key">
@@ -156,7 +157,7 @@
                 </div>
                 <div v-if="m.deleted || m.text" class="txt">{{ m.deleted ? '🚫 تم حذف هذه الرسالة' : m.text }}</div>
                 <div class="meta"><span class="num">{{ U.fmtTime(hm(m.at)) }}</span><span v-if="m.edited && !m.deleted"> • معدّلة</span>
-                  <span v-if="m.mine && !m.deleted" :class="{ 'msg-retry': m.rejected }" :title="m.rejected ? 'لم تُرسل' + (typeof m.rejected === 'string' && m.rejected !== 'rejected' ? ': ' + m.rejected : '') + ' — اضغط لإعادة المحاولة' : m.pending ? 'بانتظار الإرسال' : 'أرسلت'" @click.stop="m.rejected && retry(m)">{{ m.rejected ? '⚠️ لم تُرسل — إعادة' : m.pending ? '🕓' : '✓' }}</span></div>
+                  <span v-if="m.mine && !m.deleted" :class="{ 'msg-retry': m.rejected, 'msg-wait': m.pending && !m.rejected }" :title="m.rejected ? 'لم تُرسل' + (typeof m.rejected === 'string' && m.rejected !== 'rejected' ? ': ' + m.rejected : '') + ' — اضغط لإعادة المحاولة' : m.pending ? 'بانتظار الإرسال — اضغط لعرض تقرير الإرسال' : 'أرسلت'" @click.stop="m.rejected ? retry(m) : m.pending ? (report = true) : null">{{ m.rejected ? '⚠️ لم تُرسل — إعادة' : m.pending ? '🕓' : '✓' }}</span></div>
                 <div v-if="act === m.id && canManage(m)" class="msg-actions" @click.stop>
                   <button v-if="m.mine" class="btn sm ghost" type="button" @click="edit(m)">✏️ تعديل</button>
                   <button class="btn sm ghost" type="button" @click="del(m)">🗑️ حذف</button>
@@ -167,6 +168,7 @@
         </div>
         <button v-if="newBelow" type="button" class="chat-new" @click="toBottom(true)">⬇ رسائل جديدة</button>
         <Teleport to="body"><MediaViewer v-if="viewing" :msg="viewing" @close="viewing = null"></MediaViewer></Teleport>
+        <Teleport to="body"><SyncReport v-if="report" @close="report = false"></SyncReport></Teleport>
         <form class="chat-input" @submit.prevent="send">
           <button type="button" class="btn ghost icon attach" :disabled="!canSend || busy" title="إرسال صورة أو فيديو" @click="pick">{{ busy ? '⏳' : '📎' }}</button>
           <input ref="file" type="file" accept="image/*,video/*" multiple hidden @change="onFiles">
@@ -212,13 +214,17 @@
         T.toast((why ? 'لم تُرسل: ' + why + ' — ' : '') + 'جارٍ إعادة إرسال الرسالة…', 'info', why ? 6000 : undefined);
         T.sync.now('retry');
       };
-      // رسائلي التي لم تصل الخادم بعد (في كل الغرف)
+      // رسائلي التي لم تصل الخادم بعد (في كل الغرف): وقت أقدمها، أو 0
       const myWaiting = computed(() => {
         const u = me();
-        if (!u) return false;
-        for (const r of T.db.list(COL)) if (r.dirty && !r.rejected && T.auth.userKey(r.id.split(':')[2] || '') === u) return true;
-        return false;
+        if (!u) return 0;
+        let oldest = 0;
+        for (const r of T.db.list(COL)) if (r.dirty && !r.rejected && T.auth.userKey(r.id.split(':')[2] || '') === u) oldest = Math.min(oldest || Infinity, r.d.at || r.u);
+        return oldest;
       });
+      const report = ref(false);
+      const now = ref(Date.now());
+
       const canManage = (m) => !m.deleted && (m.mine || T.auth.isAdmin());
       const notice = computed(() => {
         const st = chat.status();
@@ -230,8 +236,14 @@
         if (s === 'offline') return '📶 لا يوجد اتصال بالإنترنت — ستُرسل رسائلك تلقائياً عند عودة الاتصال.';
         if (s === 'auth') return '⚠️ انتهت الجلسة — سجّل الخروج ثم الدخول مرة أخرى لإرسال الرسائل.';
         if (s === 'error') return '⚠️ تعذّر الإرسال: ' + (T.sync.error || 'خطأ من الخادم') + ' — ستُعاد المحاولة تلقائياً.';
+        // لا يوجد سبب معروف بعد: بعد 20 ثانية نوضح ما يجري ونعرض «تقرير الإرسال»
+        const t = now.value;
+        if (T.sync.running && t - T.sync.startedAt > 20000) return '🕓 جارٍ الاتصال بالخادم منذ ' + Math.round((t - T.sync.startedAt) / 1000) + ' ثانية… اضغط هنا لعرض تقرير الإرسال.';
+        if (t - myWaiting.value > 20000) return '🕓 رسالتك لم تُرسل بعد — اضغط هنا لعرض «تقرير الإرسال» وأرسله للدعم.';
         return '';
       });
+      // تنبيه عن رسائلي المنتظرة: الضغط عليه يعرض «تقرير الإرسال»
+      const noticeTap = computed(() => !!notice.value && !!myWaiting.value && chat.status() === 'ok');
 
       const nearBottom = () => { const el = body.value; return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
       const toBottom = (smooth) => nextTick(() => { const el = body.value; if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }); newBelow.value = false; });
@@ -322,11 +334,47 @@
         toBottom(false);
         mark();
         document.addEventListener('visibilitychange', onVis);
-        timer = setInterval(() => { if (T.isRemote() && !document.hidden && !T.sync.running && T.session.user) T.sync.now('chat'); }, 5000);
+        timer = setInterval(() => {
+          now.value = Date.now();
+          if (T.isRemote() && !document.hidden && T.session.user && (!T.sync.running || Date.now() - T.sync.startedAt > 120000)) T.sync.now('chat');
+        }, 5000);
       });
       onBeforeUnmount(() => { chat.setOpen(cur.value, false); clearInterval(timer); document.removeEventListener('visibilitychange', onVis); });
-      return { rooms, cur, text, act, body, inp, newBelow, roomName, items, unread, hm, colorOf, canSend, canManage, notice, toBottom, onScroll, send, onEnter, grow, edit, del, retry, MAX: MAX_LEN, U, T,
+      return { rooms, cur, text, act, body, inp, newBelow, roomName, items, unread, hm, colorOf, canSend, canManage, notice, toBottom, onScroll, send, onEnter, grow, edit, del, retry, report, noticeTap, MAX: MAX_LEN, U, T,
         file, busy, viewing, mediaSrc, mediaBox, prog, mst, mediaRetry, openMedia, onMediaLoad, pick, onFiles, onPaste };
+    },
+  };
+
+  // ---------------- تقرير الإرسال (لمعرفة سبب تأخر الرسائل على جهاز بعينه) ----------------
+  C.SyncReport = {
+    emits: ['close'],
+    template: `
+      <Modal title="🩺 تقرير الإرسال" @close="$emit('close')">
+        <p class="muted small" style="margin-top:0">يوضح حالة الإرسال على هذا الجهاز. إذا بقيت الرسائل 🕓 اضغط «نسخ التقرير» وأرسله للدعم.</p>
+        <pre class="report-pre">{{ text }}</pre>
+        <template #foot>
+          <button class="btn primary" @click="copy">📋 نسخ التقرير</button>
+          <button class="btn" @click="again">🔄 إعادة المحاولة الآن</button>
+          <button class="btn ghost" @click="$emit('close')">إغلاق</button>
+        </template>
+      </Modal>`,
+    setup() {
+      const text = ref(T.syncReport());
+      const t = setInterval(() => { text.value = T.syncReport(); }, 1500);
+      onBeforeUnmount(() => clearInterval(t));
+      const again = () => { T.db.clearRejected(); T.sync.now('report'); T.toast('جارٍ إعادة المحاولة…', 'info', 1500); setTimeout(() => { text.value = T.syncReport(); }, 300); };
+      const copy = async () => {
+        const v = T.syncReport();
+        try { await navigator.clipboard.writeText(v); T.toast('تم نسخ التقرير ✓ — الصقه في رسالة'); return; } catch (e) { /* نسخ بديل */ }
+        const ta = document.createElement('textarea');
+        ta.value = v; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { /* */ }
+        ta.remove();
+        T.toast(ok ? 'تم نسخ التقرير ✓ — الصقه في رسالة' : 'تعذّر النسخ — صوّر الشاشة بدلاً من ذلك', ok ? 'ok' : 'bad');
+      };
+      return { text, copy, again };
     },
   };
 

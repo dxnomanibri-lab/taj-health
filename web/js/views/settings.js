@@ -502,7 +502,9 @@
           <div class="row" style="margin-top:1rem">
             <button class="btn primary" @click="showConnect=true">🔗 تغيير رابط الخادم / نوع الجهاز</button>
             <button v-if="T.isRemote()" class="btn" @click="T.sync.now('manual')">🔄 مزامنة الآن</button>
+            <button v-if="T.isRemote()" class="btn ghost" @click="showReport=true">🩺 تقرير الإرسال</button>
           </div>
+          <SyncReport v-if="showReport" @close="showReport=false"></SyncReport>
           <div v-if="T.sync.error" class="small bad" style="margin-top:.5rem">{{ T.sync.error }}</div>
         </div>
         <div class="card" v-if="T.isRemote()">
@@ -533,6 +535,7 @@
       </div>`,
     setup() {
       const showConnect = ref(false);
+      const showReport = ref(false);
       const infoText = ref('');
       const shareLink = computed(() => location.href.split('#')[0] + '#link=' + encodeURIComponent(T.device.serverUrl));
       const copy = async () => { try { await navigator.clipboard.writeText(shareLink.value); T.toast('تم النسخ'); } catch (e) { T.prompt('انسخ الرابط:', shareLink.value); } };
@@ -545,7 +548,7 @@
         if (!(await T.confirm('ضغط قاعدة البيانات يحذف النسخ القديمة من التعديلات ويبقي آخر نسخة من كل سجل. ستقوم كل الأجهزة بمزامنة كاملة بعدها. متابعة؟'))) return;
         try { const r = await T.backend().compact(tok()); T.toast('تم الضغط: ' + r.before + ' ← ' + r.after + ' صف'); T.sync.now('compact'); } catch (e) { T.toast(e.message, 'bad'); }
       };
-      return { showConnect, shareLink, copy, info, infoText, views, compact, U, T };
+      return { showConnect, showReport, shareLink, copy, info, infoText, views, compact, U, T };
     },
   };
 
@@ -655,6 +658,8 @@
             <label class="field">القفل التلقائي (دقائق)<input class="input num" type="number" v-model.number="T.device.autoLockMin" placeholder="حسب الإعداد العام"></label>
           </div>
           <button class="btn" style="margin-top:.8rem" @click="showConnect=true">🔗 الربط ونوع الجهاز</button>
+          <button v-if="T.isRemote()" class="btn ghost" style="margin-top:.8rem" @click="showReport=true">🩺 تقرير الإرسال</button>
+          <SyncReport v-if="showReport" @close="showReport=false"></SyncReport>
           <button class="btn" style="margin-top:.8rem" @click="showInstall=true">📲 تثبيت كتطبيق</button>
         </div>
         <button class="btn danger" @click="T.auth.logout()">🚪 تسجيل الخروج</button>
@@ -664,6 +669,7 @@
     setup() {
       const pw = reactive({ old: '', new1: '', new2: '' });
       const showConnect = ref(false);
+      const showReport = ref(false);
       const showInstall = ref(false);
       const change = async () => {
         if (U.normPw(pw.new1) !== U.normPw(pw.new2)) return T.toast('كلمتا المرور غير متطابقتين', 'warn');
@@ -678,7 +684,7 @@
           T.toast('تم تغيير كلمة المرور ✓');
         } catch (e) { T.toast(e.message, 'bad'); }
       };
-      return { pw, change, showConnect, showInstall, T };
+      return { pw, change, showConnect, showInstall, showReport, T };
     },
   };
 })();

@@ -22,12 +22,13 @@
         } else {
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(), timeoutMs || 45000);
-          const res = await fetch(this.url, {
-            method: 'POST', body, redirect: 'follow', signal: ctrl.signal,
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          });
-          clearTimeout(timer);
-          txt = await res.text();
+          try {
+            const res = await fetch(this.url, {
+              method: 'POST', body, redirect: 'follow', signal: ctrl.signal, cache: 'no-store',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            });
+            txt = await res.text(); // المهلة تشمل تنزيل الرد كاملاً (على الهاتف قد يتوقف التنزيل بلا خطأ)
+          } finally { clearTimeout(timer); }
         }
       } catch (e) {
         throw new ApiError('network', 'تعذر الاتصال بالخادم');
