@@ -169,14 +169,14 @@ ipcMain.handle('saveFile', async (e, name, bytes) => {
   return r.filePath;
 });
 
-async function htmlToPdf(html, landscape) {
+async function htmlToPdf(html, landscape, noMargins) {
   const tmp = path.join(app.getPath('temp'), 'taj-print-' + Date.now() + '.html');
   fs.writeFileSync(tmp, html, 'utf8');
   const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
   try {
     await w.loadURL(pathToFileURL(tmp).href);
     const land = landscape != null ? landscape : /size:\s*A4\s+landscape/i.test(html);
-    return await w.webContents.printToPDF({ pageSize: 'A4', landscape: land, printBackground: true, preferCSSPageSize: true, margins: { marginType: 'custom', top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 } });
+    return await w.webContents.printToPDF({ pageSize: 'A4', landscape: land, printBackground: true, preferCSSPageSize: true, margins: noMargins ? { top: 0, bottom: 0, left: 0, right: 0 } : { marginType: 'custom', top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 } });
   } finally {
     w.destroy();
     fs.rm(tmp, () => {});
@@ -186,7 +186,7 @@ async function htmlToPdf(html, landscape) {
 ipcMain.handle('printHtml', async (e, html, opts) => {
   opts = opts || {};
   if (opts.pdf) {
-    const pdf = await htmlToPdf(html, opts.landscape);
+    const pdf = await htmlToPdf(html, opts.landscape, !!opts.noMargins);
     const r = await dialog.showSaveDialog(win, { defaultPath: path.join(sub('ملفات مصدرة'), safeName(opts.fileName || 'تقرير.pdf')), filters: [{ name: 'PDF', extensions: ['pdf'] }], title: 'حفظ PDF' });
     if (r.canceled || !r.filePath) return null;
     fs.writeFileSync(r.filePath, pdf);

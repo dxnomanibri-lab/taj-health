@@ -30,6 +30,17 @@
     weekStart: 0,
     printFooter: 'نظام تاج الصحة — عبري',
     printLogo: true,
+    // فاتورة الزبائن (1.3.2)
+    invPhone: '',
+    invAddress: '',
+    invSocial: '',
+    invCR: '',
+    invVat: '',
+    invVatRate: 0,
+    invPaper: 'a4',
+    invFooter: 'شكراً لزيارتكم — نتمنى لكم دوام الصحة والعافية',
+    invTerms: '',
+    invEnglish: true,
     phoneClock: true,
     phoneEditHours: true,
     shifts: [

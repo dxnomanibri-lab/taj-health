@@ -18,6 +18,7 @@
         </div>
 
         <ProductForm v-if="newProduct" :mod="prodMod" :rec="null" :preset="newProduct" @close="newProduct=null" @saved="onProductSaved"></ProductForm>
+        <InvoicePrint v-if="invRec" :key="invRec.id" :mod="mod" :rec="invRec" :scan-close="tab==='pos'" @close="closeInvoice" @scan="onScan"></InvoicePrint>
 
         <!-- ============ نقطة البيع ============ -->
         <div v-if="tab==='pos'" class="pos">
@@ -77,13 +78,25 @@
             <div class="row" style="margin:.6rem 0">
               <button v-for="o in payOptions" :key="o" class="chip" :class="{active: sale.pay===o}" @click="sale.pay=o">{{ o }}</button>
             </div>
-            <input class="input" v-model="sale.note" placeholder="ملاحظات (اختياري)">
+            <input class="input" v-model="sale.note" placeholder="ملاحظات (اختياري — لا تظهر في الفاتورة)">
+            <button v-if="!showCust" type="button" class="cust-toggle" @click="showCust=true">👤 إضافة اسم الزبون ورقمه للفاتورة (اختياري)</button>
+            <div v-else class="sale-fields" style="margin-top:.5rem">
+              <label class="field">👤 اسم الزبون<input class="input" v-model="sale.customer" placeholder="زبون نقدي"></label>
+              <label class="field">📞 هاتف الزبون<input class="input num" v-model="sale.cphone" inputmode="tel"></label>
+            </div>
             <div class="row" style="margin-top:.8rem">
-              <button class="btn primary lg grow" :disabled="!canSave" @click="save">💾 {{ edit ? 'حفظ التعديل' : 'حفظ البيع' }}</button>
+              <button class="btn primary lg grow" :disabled="!canSave" @click="save(false)">💾 {{ edit ? 'حفظ التعديل' : 'حفظ البيع' }}</button>
+              <button class="btn lg" :disabled="!canSave" title="حفظ العملية ثم فتح فاتورة الزبون للطباعة" @click="save(true)">🧾 حفظ وفاتورة</button>
               <button class="btn lg" @click="reset">مسح</button>
             </div>
-            <button v-if="edit" class="btn danger sm" style="margin-top:.6rem" @click="removeSale">🗑️ حذف هذه العملية</button>
-            <div v-if="last" class="muted small" style="margin-top:.6rem">✓ آخر عملية: {{ U.fmtMoney(last.amount, true) }} — {{ last.items }}</div>
+            <div v-if="edit" class="row" style="margin-top:.6rem">
+              <button class="btn sm" @click="openInvoice(edit)">🧾 فاتورة هذه العملية{{ T.invoice.codeOf(mod, edit) ? ' ' + T.invoice.codeOf(mod, edit) : '' }}</button>
+              <button class="btn danger sm" @click="removeSale">🗑️ حذف هذه العملية</button>
+            </div>
+            <div v-if="last" class="last-sale small">
+              <span class="grow">✓ آخر عملية <b v-if="last.code" class="num">{{ last.code }}</b>: <b class="num">{{ U.fmtMoney(last.amount, true) }}</b> — {{ last.items }}</span>
+              <button v-if="lastRec" class="btn sm" @click="openInvoice(lastRec)">🧾 طباعة الفاتورة</button>
+            </div>
             <div class="muted small" style="margin-top:.4rem">مبيعات اليوم: <b class="num">{{ U.fmtMoney(todayTotal, true) }}</b> — <b class="num">{{ U.fmtNum(todayItems) }}</b> منتج ({{ todayCount }} عملية)</div>
           </div>
         </div>
@@ -92,7 +105,7 @@
         <div v-if="tab==='list'">
           <div class="toolbar">
             <PeriodNav v-model="ym"></PeriodNav>
-            <span class="search"><input class="input" v-model="lq" placeholder="بحث في الأصناف…" style="width:180px"></span>
+            <span class="search"><input class="input" v-model="lq" placeholder="بحث: صنف، زبون، رقم فاتورة…" style="width:220px"></span>
             <span class="badge info">المجموع: {{ U.fmtMoney(listTotal, true) }}</span>
             <span class="badge">عدد المنتجات: {{ U.fmtNum(listItems) }}</span>
             <span class="right"></span>
@@ -100,21 +113,22 @@
           </div>
           <div class="table-wrap">
             <table class="grid">
-              <thead><tr><th>اليوم</th><th>التاريخ</th><th>الصنف</th><th>عدد المنتجات</th><th>المبلغ</th><th>الدفع</th><th>ملاحظات</th><th>بواسطة</th></tr></thead>
+              <thead><tr><th class="no-print">الفاتورة</th><th>اليوم</th><th>التاريخ</th><th>الصنف</th><th>عدد المنتجات</th><th>المبلغ</th><th>الدفع</th><th>ملاحظات</th><th>بواسطة</th></tr></thead>
               <tbody>
                 <tr v-for="r in listRows" :key="r.id" class="clickable" @click="openEdit(r.rec)" :class="{today: r.date===today}">
+                  <td class="no-print inv-no-cell"><button class="btn sm ghost icon inv-btn" title="طباعة فاتورة الزبون" @click.stop="openInvoice(r.rec)">🧾</button><span class="num small muted">{{ T.invoice.codeOf(mod, r.rec) }}</span></td>
                   <td class="daycell">{{ U.dayName(r.date) }}</td>
                   <td class="num">{{ U.fmtDate(r.date) }}</td>
-                  <td class="l">{{ T.fmtVal({type:'items'}, r.rec.d.items) || 'بيع بالمبلغ' }}</td>
+                  <td class="l">{{ T.fmtVal({type:'items'}, r.rec.d.items) || 'بيع بالمبلغ' }}<span v-if="r.rec.d.customer" class="muted small"> — 👤 {{ r.rec.d.customer }}</span></td>
                   <td class="num">{{ r.vals.items_count || '' }}</td>
                   <td class="num bold">{{ U.fmtMoney(r.vals.amount) }}</td>
                   <td>{{ r.rec.d.pay || '' }}</td>
                   <td class="l small">{{ r.rec.d.note || '' }}</td>
                   <td class="small muted">{{ T.auth.staffName(r.rec.by) }}</td>
                 </tr>
-                <tr v-if="!listRows.length"><td colspan="8" class="empty">لا توجد مبيعات في هذا الشهر</td></tr>
+                <tr v-if="!listRows.length"><td colspan="9" class="empty">لا توجد مبيعات في هذا الشهر</td></tr>
               </tbody>
-              <tfoot><tr><td colspan="3">المجموع ({{ listRows.length }} عملية)</td><td class="num">{{ U.fmtNum(listItems) }}</td><td class="num">{{ U.fmtMoney(listTotal) }}</td><td colspan="3"></td></tr></tfoot>
+              <tfoot><tr><td class="no-print"></td><td colspan="3">المجموع ({{ listRows.length }} عملية)</td><td class="num">{{ U.fmtNum(listItems) }}</td><td class="num">{{ U.fmtMoney(listTotal) }}</td><td colspan="3"></td></tr></tfoot>
             </table>
           </div>
         </div>
@@ -159,7 +173,7 @@
       const low = computed(() => +T.cfg.value.general.lowStock || 0);
       const payField = computed(() => p.mod.fields.find((f) => f.key === 'pay'));
       const payOptions = computed(() => (payField.value && payField.value.options) || ['كاش']);
-      const blank = () => ({ date: U.today(), items: [], pay: (payField.value && payField.value.default) || payOptions.value[0], note: '', manual: '', qty: '' });
+      const blank = () => ({ date: U.today(), items: [], pay: (payField.value && payField.value.default) || payOptions.value[0], note: '', manual: '', qty: '', customer: '', cphone: '' });
       const sale = reactive(blank());
 
       const popularity = computed(() => {
@@ -208,6 +222,15 @@
         return r ? T.stock.products().find((x) => x.id === r.id) : null;
       };
       const onScan = (code) => {
+        // مسح باركود فاتورة مطبوعة = فتحها لإعادة الطباعة
+        const inv = T.invoice.parseCode(code);
+        if (inv && inv.modKey === p.mod.key) {
+          const r = T.invoice.findByCode(code);
+          if (r) { unknown.value = ''; T.barcode.beep(true); openInvoice(r); return true; }
+          T.barcode.beep(false);
+          T.toast('الفاتورة ' + code + ' غير موجودة', 'warn');
+          return false;
+        }
         const prod = byCode(code);
         if (prod) {
           unknown.value = '';
@@ -253,26 +276,43 @@
       });
       onBeforeUnmount(() => { stopScan(); window.removeEventListener('keydown', onType); });
       const addCustom = () => sale.items.push({ pid: null, name: '', qty: 1, price: 0 });
-      const reset = () => { Object.assign(sale, blank()); edit.value = null; };
-      const save = () => {
+      const showCust = ref(false);
+      const reset = () => { Object.assign(sale, blank()); edit.value = null; showCust.value = false; };
+      // ---------- الفاتورة ----------
+      const invRec = ref(null);
+      const lastId = ref(null);
+      const lastRec = computed(() => (lastId.value ? T.db.get(lastId.value) : null));
+      const openInvoice = (rec) => { const r = rec && T.db.get(rec.id); if (r) invRec.value = r; else T.toast('العملية غير موجودة (ربما حُذفت)', 'warn'); };
+      const closeInvoice = () => {
+        invRec.value = null;
+        nextTick(() => { if (tab.value === 'pos' && searchInp.value) searchInp.value.focus(); });
+      };
+      const save = (withInvoice) => {
         const items = sale.items.filter((it) => (it.name || '').trim() && it.qty > 0).map((it) => ({ pid: it.pid || null, name: it.name.trim(), qty: U.toNum(it.qty), price: U.toNum(it.price) || 0 }));
         const d = { date: sale.date || U.today(), items, amount: U.round(total.value, 3), pay: sale.pay };
         const itemsQty = U.sum(items, (it) => it.qty || 0);
         if (manualQty.value != null && (manualQty.value !== itemsQty || !items.length)) d.qty = manualQty.value; // عدد مكتوب يدوياً
         if (sale.note) d.note = sale.note;
+        if ((sale.customer || '').trim()) d.customer = sale.customer.trim();
+        if ((sale.cphone || '').trim()) d.cphone = sale.cphone.trim();
+        // رقم الفاتورة: يبقى كما هو عند التعديل، ورقم جديد لكل عملية جديدة
+        if (edit.value) { if (+edit.value.d.no) d.no = +edit.value.d.no; } else d.no = T.invoice.nextNo(p.mod.key);
         d._ts = edit.value ? edit.value.d._ts || Date.now() : Date.now();
         const id = edit.value ? edit.value.id : p.mod.key + ':' + U.uid();
         T.db.put(p.mod.key, id, d, T.session.user.username);
         const n = d.qty != null ? d.qty : itemsQty;
-        last.value = { amount: d.amount, items: (items.map((x) => x.name).join('، ') || 'بيع بالمبلغ') + (n ? ' — ' + U.fmtNum(n) + ' منتج' : '') };
+        last.value = { amount: d.amount, code: d.no ? T.invoice.label(p.mod.key, d.no) : '', items: (items.map((x) => x.name).join('، ') || 'بيع بالمبلغ') + (n ? ' — ' + U.fmtNum(n) + ' منتج' : '') };
+        lastId.value = id;
         T.toast(edit.value ? 'تم حفظ التعديل ✓' : 'تم حفظ البيع ✓ ' + U.fmtMoney(d.amount, true));
         reset();
-        if (searchInp.value) searchInp.value.focus();
+        if (withInvoice === true) openInvoice({ id });
+        else if (searchInp.value) searchInp.value.focus();
       };
       const openEdit = (rec) => {
         if (!T.auth.can('edit', p.mod, rec)) return T.toast(T.auth.lockReason(p.mod), 'warn');
         edit.value = rec;
-        Object.assign(sale, { date: rec.d.date, items: U.clone(rec.d.items || []), pay: rec.d.pay || payOptions.value[0], note: rec.d.note || '', manual: '', qty: rec.d.qty != null ? String(rec.d.qty) : '' });
+        Object.assign(sale, { date: rec.d.date, items: U.clone(rec.d.items || []), pay: rec.d.pay || payOptions.value[0], note: rec.d.note || '', manual: '', qty: rec.d.qty != null ? String(rec.d.qty) : '', customer: rec.d.customer || '', cphone: rec.d.cphone || '' });
+        showCust.value = !!(rec.d.customer || rec.d.cphone);
         const it = U.sum(sale.items, (x) => (x.qty || 0) * (x.price || 0));
         if (Math.abs(it - (rec.d.amount || 0)) > 0.0005) sale.manual = String(rec.d.amount);
         tab.value = 'pos';
@@ -290,7 +330,7 @@
       const todayCount = computed(() => todayRows.value.length);
       const todayItems = computed(() => U.sum(todayRows.value, (r) => T.calc.row(p.mod, r.d).items_count || 0));
 
-      const listRows = computed(() => U.sortBy(T.calc.listRows(p.mod, 'month', ym.value).filter((r) => U.textMatch(T.fmtVal({ type: 'items' }, r.rec.d.items) + ' ' + (r.rec.d.note || ''), lq.value)), (r) => r.date + (r.rec.d._ts || 0)));
+      const listRows = computed(() => U.sortBy(T.calc.listRows(p.mod, 'month', ym.value).filter((r) => U.textMatch(T.fmtVal({ type: 'items' }, r.rec.d.items) + ' ' + (r.rec.d.note || '') + ' ' + (r.rec.d.customer || '') + ' ' + (r.rec.d.cphone || '') + ' ' + T.invoice.codeOf(p.mod, r.rec), lq.value)), (r) => r.date + (r.rec.d._ts || 0)));
       const listTotal = computed(() => U.sum(listRows.value, (r) => U.toNum(r.vals.amount)));
       const listItems = computed(() => U.sum(listRows.value, (r) => r.vals.items_count || 0));
       const dayRows = computed(() => {
@@ -313,9 +353,9 @@
 
       const buildList = () => ({
         title: p.mod.name, subtitle: 'الشهر: ' + U.monthLabel(ym.value),
-        columns: [{ label: 'اليوم' }, { label: 'التاريخ', type: 'date' }, { label: 'الصنف', width: 320 }, { label: 'عدد المنتجات', type: 'number' }, { label: 'المبلغ', type: 'money' }, { label: 'طريقة الدفع' }, { label: 'ملاحظات' }],
-        rows: listRows.value.map((r) => [U.dayName(r.date), r.date, T.fmtVal({ type: 'items' }, r.rec.d.items) || 'بيع بالمبلغ', r.vals.items_count || null, r.vals.amount, r.rec.d.pay || '', r.rec.d.note || '']),
-        totals: ['المجموع', '', listRows.value.length + ' عملية', U.sum(listRows.value, (r) => r.vals.items_count), listTotal.value, '', ''],
+        columns: [{ label: 'اليوم' }, { label: 'التاريخ', type: 'date' }, { label: 'رقم الفاتورة' }, { label: 'الصنف', width: 320 }, { label: 'عدد المنتجات', type: 'number' }, { label: 'المبلغ', type: 'money' }, { label: 'طريقة الدفع' }, { label: 'الزبون' }, { label: 'ملاحظات' }],
+        rows: listRows.value.map((r) => [U.dayName(r.date), r.date, T.invoice.codeOf(p.mod, r.rec), T.fmtVal({ type: 'items' }, r.rec.d.items) || 'بيع بالمبلغ', r.vals.items_count || null, r.vals.amount, r.rec.d.pay || '', [r.rec.d.customer, r.rec.d.cphone].filter(Boolean).join(' — '), r.rec.d.note || '']),
+        totals: ['المجموع', '', '', listRows.value.length + ' عملية', U.sum(listRows.value, (r) => r.vals.items_count), listTotal.value, '', '', ''],
       });
       const buildDaysRaw = () => ({
         title: 'ملخص ' + p.mod.name + ' اليومي', subtitle: 'الشهر: ' + U.monthLabel(ym.value),
@@ -323,7 +363,7 @@
         rows: dayRows.value.map((d) => [d.date, U.dayName(d.date), d.n || null, d.items || null].concat(payOptions.value.map((o) => d.by[o] || null)).concat([d.total || null])),
         totals: ['المجموع', '', U.sum(dayRows.value, (d) => d.n), U.sum(dayRows.value, (d) => d.items)].concat(payOptions.value.map((o) => U.sum(dayRows.value, (d) => d.by[o]))).concat([U.sum(dayRows.value, (d) => d.total)]),
       });
-      return { flashPid, prodMod, canAddProduct, unknown, newProduct, sound, toggleSound, addUnknown, onProductSaved,
+      return { flashPid, prodMod, canAddProduct, unknown, newProduct, sound, toggleSound, addUnknown, onProductSaved, onScan, showCust, invRec, lastRec, openInvoice, closeInvoice,
         tab, q, lq, ym, today, sale, edit, last, low, payOptions, products, itemsTotal, itemsCount, count, stepQty, total, canSave, todayItems, listItems, addItem, addFirst, addCustom, reset, save, openEdit, removeSale, todayTotal, todayCount, listRows, listTotal, dayRows, best, bestMax, buildList, buildDays: buildDaysRaw, searchInp, U, T };
     },
   };

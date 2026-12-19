@@ -345,7 +345,7 @@
             <thead><tr>
               <th style="width:28px">#</th><th style="width:118px">التاريخ</th><th style="width:54px">اليوم</th>
               <th v-for="f in cols" :key="f.key" :style="f.width ? {minWidth: f.width + 'px'} : null" :title="f.help || f.formula || ''">{{ f.label }}<span v-if="f.required" class="req">*</span><span v-if="isCalc(f)" class="h2">تلقائي</span></th>
-              <th class="no-print" style="width:64px"></th>
+              <th class="no-print" :style="{width: inv ? '96px' : '64px'}"></th>
             </tr></thead>
             <tbody>
               <tr v-for="(r, i) in rows" :key="r.id" :class="{today: r.date === today, band: r.band}">
@@ -356,7 +356,7 @@
                   <span v-if="noInline(f)" :class="['num', hl(f, r.vals[f.key])]">{{ T.fmtVal(f, r.vals[f.key]) }}</span>
                   <CellInput v-else :type="f.type" :options="f.options" :list="listId(f)" :model-value="r.rec.d[f.key]" :placeholder="legacyPh(r, f)" :disabled="!canEdit(r)" @commit="v => setField(r, f, v)"></CellInput>
                 </td>
-                <td class="no-print nowrap"><button class="btn sm ghost icon" title="فتح بالنموذج" @click="edit(r)">✏️</button><button v-if="canDel(r)" class="btn sm ghost icon" title="حذف السطر" @click="del(r)">🗑️</button></td>
+                <td class="no-print nowrap"><button v-if="inv" class="btn sm ghost icon" :title="'طباعة فاتورة' + (invCode(r) ? ' ' + invCode(r) : '')" @click="invoice(r)">🧾</button><button class="btn sm ghost icon" title="فتح بالنموذج" @click="edit(r)">✏️</button><button v-if="canDel(r)" class="btn sm ghost icon" title="حذف السطر" @click="del(r)">🗑️</button></td>
               </tr>
               <tr v-if="canAdd" ref="newRow" class="new-row no-print" @focusout="newOut">
                 <td class="muted">＋</td>
@@ -383,7 +383,7 @@
           <template v-for="g in dayGroups" :key="g.date">
             <div class="day-head"><span class="bold">{{ U.dayName(g.date) }} {{ U.fmtDate(g.date) }}</span><span class="muted small">{{ g.n }} {{ unit }}<template v-if="mainTotal"> • {{ U.fmtMoney(g.total, true) }}</template></span></div>
             <div v-for="r in g.rows" :key="r.id" class="rec-card" @click="edit(r)">
-              <div class="row nowrap"><span class="bold grow ellipsis">{{ title(r) }}</span><span v-if="mainTotal && !empty(r.vals[mainTotal.key])" class="num bold">{{ T.fmtVal(mainTotal, r.vals[mainTotal.key]) }}</span></div>
+              <div class="row nowrap"><span class="bold grow ellipsis">{{ title(r) }}</span><span v-if="mainTotal && !empty(r.vals[mainTotal.key])" class="num bold">{{ T.fmtVal(mainTotal, r.vals[mainTotal.key]) }}</span><button v-if="inv" class="btn sm ghost icon" title="طباعة فاتورة" @click.stop="invoice(r)">🧾</button></div>
               <div class="rec-meta">
                 <template v-for="f in metaCols" :key="f.key"><span v-if="!empty(r.vals[f.key])"><span class="muted">{{ f.label }}:</span>
                   <a v-if="f.type==='phone'" class="num" :href="'tel:' + r.vals[f.key]" @click.stop>{{ r.vals[f.key] }} 📞</a>
@@ -411,7 +411,7 @@
                     <td class="daycell num">{{ U.fmtDate(r.date) }}</td>
                     <td class="daycell">{{ U.dayName(r.date) }}</td>
                     <td v-for="f in cols" :key="f.key" :class="{l: ['text', 'longtext', 'product'].includes(f.type), calc: f.type==='formula'}"><span :class="hl(f, r.vals[f.key])">{{ T.fmtVal(f, r.vals[f.key]) }}</span></td>
-                    <td><span class="muted">✏️</span></td>
+                    <td class="nowrap"><button v-if="inv" class="btn sm ghost icon" title="طباعة فاتورة" @click.stop="invoice(r)">🧾</button><span class="muted">✏️</span></td>
                   </tr>
                   <tr v-if="g.label && g.totals" class="sub-total">
                     <td colspan="2">مجموع {{ g.label }}</td>
@@ -428,9 +428,15 @@
         </template>
         <div v-if="consts.length && T.auth.isAdmin()" class="muted tiny" style="margin-top:.5rem">الثوابت المستخدمة: <span v-for="c in consts" :key="c.k" class="badge" style="margin-inline-end:.3rem">{{ c.label }} = {{ c.v }}</span></div>
         <RecordForm v-if="editing" :mod="mod" :rec="editing.rec" :date="editing.date" @close="editing=null"></RecordForm>
+        <InvoicePrint v-if="invoicing" :key="invoicing.id" :mod="mod" :rec="invoicing" @close="invoicing=null"></InvoicePrint>
       </div>`,
     setup(p) {
       const period = computed(() => p.mod.period || 'month');
+      // فاتورة الزبون (جدول الحجامة)
+      const inv = computed(() => T.invoice.supports(p.mod));
+      const invoicing = ref(null);
+      const invoice = (r) => { const rec = T.db.get(r.rec ? r.rec.id : r.id); if (rec) invoicing.value = rec; };
+      const invCode = (r) => T.invoice.codeOf(p.mod, r.rec);
       const qym = T.route.query.ym;
       const key = ref(period.value === 'year' ? (qym || U.today()).slice(0, 4) : qym || U.thisMonth());
       const q = ref('');
@@ -455,7 +461,7 @@
 
       const rows = computed(() => {
         let r = T.calc.listRows(p.mod, period.value, key.value).filter((x) => x.id !== draftId.value);
-        if (q.value) r = r.filter((x) => U.textMatch(cols.value.map((f) => fmtVal(f, x.vals[f.key])).join(' '), q.value));
+        if (q.value) r = r.filter((x) => U.textMatch(cols.value.map((f) => fmtVal(f, x.vals[f.key])).join(' ') + (inv.value ? ' ' + invCode(x) : ''), q.value));
         r = U.sortBy(r, (x) => (x.date || '') + String(x.rec.d._ts || 0).padStart(14, '0'));
         let band = false, last = null;
         for (const x of r) { if (x.date !== last) { band = !band; last = x.date; } x.band = band; }
@@ -589,7 +595,7 @@
         }
         return sheetOf(name, rows.value, (period.value === 'month' ? 'لشهر ' : '') + periodLabel.value);
       };
-      return { period, key, q, today, cols, rows, groups, totals, hasTotals, totalCols, count, unit, fmtTotal, periodLabel, add, edit, editing, build, consts,
+      return { inv, invoicing, invoice, invCode, period, key, q, today, cols, rows, groups, totals, hasTotals, totalCols, count, unit, fmtTotal, periodLabel, add, edit, editing, build, consts,
         sheet, cards, canAdd, canEdit, canDel, draft, draftVals, newDate, newRow, newOut, setNew, setNewDate, setField, setDate, del, firstInput,
         sugFields, listId, sugs, legacyPh, dayGroups, mainTotal, metaCols, title, isCalc: isCalcF, noInline, empty: emptyV, hl: hlClass, U, T };
     },
