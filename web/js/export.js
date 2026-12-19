@@ -236,13 +236,21 @@ thead{display:table-header-group} tr{page-break-inside:avoid}
     if (window.desktop && window.desktop.printHtml && opts.pdf) {
       return window.desktop.printHtml(html, { pdf: true, fileName: (opts.fileName || sheets[0].title) + '.pdf' });
     }
+    return printDoc(html);
+  }
+
+  /** طباعة مستند HTML كامل عبر إطار مخفي (نافذة الطباعة العادية) */
+  function printDoc(html) {
     const ifr = document.createElement('iframe');
     ifr.style.cssText = 'position:fixed;left:-9999px;top:0;width:1100px;height:800px;border:0';
+    ifr.tabIndex = -1;
     document.body.appendChild(ifr);
     const doc = ifr.contentDocument;
     doc.open(); doc.write(html); doc.close();
     const go = () => {
       try { ifr.contentWindow.focus(); ifr.contentWindow.print(); } catch (e) { console.error(e); }
+      // إعادة التركيز للصفحة فوراً حتى تعمل لوحة المفاتيح وقارئ الباركود بعد الطباعة
+      try { ifr.blur(); window.focus(); if (document.activeElement === ifr) document.body.focus(); } catch (e) { /* */ }
       setTimeout(() => ifr.remove(), 4000);
     };
     const fonts = doc.fonts ? doc.fonts.ready : Promise.resolve();
@@ -253,6 +261,7 @@ thead{display:table-header-group} tr{page-break-inside:avoid}
   const fileSafe = (s) => String(s || 'export').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
 
   T.exporter = {
+    printDoc,
     xlsx(sheets, fileName) {
       sheets = Array.isArray(sheets) ? sheets : [sheets];
       const blob = buildXlsx(sheets);

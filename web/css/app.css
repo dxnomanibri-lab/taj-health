@@ -483,3 +483,49 @@ table.grid.sheet th, table.grid.sheet td { padding-inline: .2rem; }
   .shell.roomy .card + .card { margin-top: 1.1rem; }
   .shell.roomy .page-head { margin-bottom: 1.2rem; }
 }
+
+/* ===== المنتجات والباركود (1.3) ===== */
+.bc-img { display: inline-block; line-height: 0; width: 100%; }
+.bc-img svg { display: block; width: 100%; height: auto; }
+.bc-code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: .82rem; direction: ltr; unicode-bidi: isolate; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: .05rem .4rem; white-space: nowrap; }
+.bc-code.dup { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
+html.dark .bc-code.dup { background: #3b1414; color: #fca5a5; border-color: #7f1d1d; }
+.bc-banner { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .6rem .9rem; border-radius: var(--radius); border: 1px solid var(--border); margin-bottom: .8rem; font-weight: 600; font-size: .92rem; background: var(--surface); }
+.bc-banner.info { background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; }
+.bc-banner.warn { background: #fffbeb; border-color: #fde68a; color: #78350f; }
+.bc-banner.bad { background: #fef2f2; border-color: #fecaca; color: #7f1d1d; }
+html.dark .bc-banner.info { background: #172554; border-color: #1e3a8a; color: #bfdbfe; }
+html.dark .bc-banner.warn { background: #3a2a0e; border-color: #78350f; color: #fde68a; }
+html.dark .bc-banner.bad { background: #3b1414; border-color: #7f1d1d; color: #fecaca; }
+.bc-preview { background: #fff; border: 1px dashed var(--border2); border-radius: 10px; padding: .6rem .8rem; text-align: center; margin: .5rem 0; }
+.bc-preview.flash, .cart-item.flash, table.grid tr.flash td { animation: bcflash 1s ease; }
+@keyframes bcflash { 0% { background: color-mix(in srgb, var(--ok) 32%, transparent); } 100% { background: transparent; } }
+.bc-preview.flash { animation-name: bcflash2; }
+@keyframes bcflash2 { 0% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 45%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.bc-input { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: .04em; text-align: center; }
+.scan-ready { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; font-weight: 700; color: var(--ok); white-space: nowrap; }
+.scan-ready::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); animation: scanpulse 1.8s ease-in-out infinite; }
+@keyframes scanpulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 8%, transparent); } }
+.scan-bar { display: flex; align-items: center; gap: .6rem; margin: -.3rem 0 .7rem; padding: .35rem .7rem; border-radius: 10px; background: var(--surface2); border: 1px solid var(--border); }
+.scan-input { font-weight: 600; }
+.prod-kpis { margin-bottom: 1rem; }
+.prod-table td { height: 42px; }
+.prod-table tr.selected td { background: color-mix(in srgb, var(--ws) 7%, transparent); }
+.pf-grid { display: grid; grid-template-columns: 1fr 270px; gap: 1rem; align-items: start; }
+.pf-code { padding: .8rem; margin: 0; }
+.pf-code .bc-preview .bc-img { max-width: 230px; }
+.pf-done { text-align: center; padding: .5rem 0 1rem; }
+.pf-done h3 { margin: .3rem 0 .6rem; }
+.pf-ok { width: 56px; height: 56px; border-radius: 50%; margin: 0 auto; display: grid; place-items: center; font-size: 1.8rem; font-weight: 700; color: #fff; background: var(--ok); }
+.lp-grid { display: grid; grid-template-columns: 1fr 380px; gap: 1.2rem; align-items: start; }
+.lp-list { border: 1px solid var(--border); border-radius: 10px; max-height: 260px; overflow: auto; margin-top: .6rem; }
+.lp-item { display: flex; align-items: center; gap: .5rem; padding: .4rem .6rem; border-bottom: 1px solid var(--border); }
+.lp-item:last-child { border-bottom: 0; }
+.lp-item .qty input { width: 52px; min-height: 30px; padding: .1rem; text-align: center; }
+.lp-prev { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: .6rem; display: flex; justify-content: center; overflow: auto; min-height: 120px; }
+.lp-prev iframe { pointer-events: none; border: 0; background: #fff; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 0, 0, .18); max-width: 100%; }
+@media (max-width: 900px) {
+  .pf-grid, .lp-grid { grid-template-columns: 1fr; }
+  .scan-bar .muted { display: none; }
+}
+.chip.active .badge { background: rgba(255, 255, 255, .22); color: #fff; border-color: transparent; }

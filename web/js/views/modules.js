@@ -203,6 +203,7 @@
       <template v-else>
         <AttendanceView v-if="mod.layout==='attendance'" :mod="mod" :ws="ws"></AttendanceView>
         <SalesView v-else-if="mod.layout==='sales'" :mod="mod" :ws="ws"></SalesView>
+        <ProductsView v-else-if="mod.layout==='catalog' && mod.key==='herbs.products'" :key="mod.key" :mod="mod" :ws="ws"></ProductsView>
         <CatalogView v-else-if="mod.layout==='catalog'" :mod="mod" :ws="ws"></CatalogView>
         <DailyView v-else-if="mod.layout==='daily'" :mod="mod" :ws="ws"></DailyView>
         <ListView v-else :mod="mod" :ws="ws"></ListView>

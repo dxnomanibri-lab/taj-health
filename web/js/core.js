@@ -4,7 +4,7 @@
   const T = (window.T = window.T || {});
   const { reactive, computed, watch } = Vue;
   const U = T.U, F = T.F, db = T.db;
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   T.APP_VERSION = APP_VERSION;
 
   // ============================== إعدادات هذا الجهاز ==============================
@@ -88,6 +88,16 @@
         continue;
       }
       modules[k] = Object.assign({}, modules[k] || { builtin: false, enabled: true, perms: { employee: ['view', 'add', 'edit'], supervisor: ['view', 'add', 'edit', 'delete'] }, constants: {}, constLabels: {} }, U.clone(r.d));
+    }
+    // صفحة المنتجات (1.3): خانة الباركود والاسم الجديد حتى لو كانت الصفحة مخصصة من قبل
+    const hp = modules['herbs.products'];
+    if (hp && Array.isArray(hp.fields)) {
+      if (!hp.fields.some((f) => f.key === 'barcode')) {
+        const ni = hp.fields.findIndex((f) => f.key === 'name');
+        hp.fields.splice(ni + 1, 0, { key: 'barcode', label: 'الباركود', type: 'text', width: 130 });
+      }
+      if (hp.name === 'قائمة المنتجات') hp.name = D.modules['herbs.products'].name;
+      if (!hp.desc && D.modules['herbs.products']) hp.desc = D.modules['herbs.products'].desc;
     }
     const wsMap = {};
     D.workspaces.forEach((w, i) => (wsMap[w.key] = Object.assign({ order: i }, U.clone(w))));
@@ -744,7 +754,7 @@
       return { state: 'ok', days };
     },
     products() {
-      return db.list('herbs.products').map((r) => ({ id: r.id, rec: r, name: r.d.name, price: U.toNum(r.d.price), stock: T.stock.current(r), expiry: r.d.expiry }));
+      return db.list('herbs.products').map((r) => ({ id: r.id, rec: r, name: r.d.name, price: U.toNum(r.d.price), stock: T.stock.current(r), expiry: r.d.expiry, barcode: r.d.barcode || '' }));
     },
   };
 

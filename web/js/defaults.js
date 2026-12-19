@@ -126,10 +126,12 @@
 
   // ===================== محل الأعشاب =====================
   add({
-    key: 'herbs.products', scope: 'herbs', name: 'قائمة المنتجات', short: 'المنتجات', icon: '📦', color: '#3f7d20', layout: 'catalog',
+    key: 'herbs.products', scope: 'herbs', name: 'المنتجات والباركود', short: 'المنتجات', icon: '📦', color: '#3f7d20', layout: 'catalog',
+    desc: 'أضف المنتجات — لكل منتج باركود مرتب تلقائياً أو باركود المصنع، واطبع ملصقاته',
     stock: { qtyField: 'qty', salesModule: 'herbs.sales', expiredModule: 'herbs.expired' },
     fields: [
       { key: 'name', label: 'اسم المنتج', type: 'text', required: true, width: 220 },
+      { key: 'barcode', label: 'الباركود', type: 'text', width: 130 },
       { key: 'qty', label: 'العدد / الكمية', type: 'number', total: true, help: 'الكمية الحالية تحسب تلقائياً بعد كل بيع' },
       { key: 'price', label: 'السعر', type: 'money' },
       { key: 'expiry', label: 'تاريخ الانتهاء', type: 'month' },
@@ -140,7 +142,7 @@
   });
   add({
     key: 'herbs.sales', scope: 'herbs', name: 'مبيعات محل الأعشاب', short: 'المبيعات', icon: '🛒', color: '#15803d', layout: 'sales',
-    desc: 'شاشة بيع سريعة — اختر المنتجات أو اكتب عدد المنتجات والمبلغ مباشرة، وينقص المخزون تلقائياً',
+    desc: 'شاشة بيع سريعة — امسح الباركود بالجهاز أو اختر المنتجات، أو اكتب العدد والمبلغ مباشرة، وينقص المخزون تلقائياً',
     fields: [
       { key: 'date', label: 'التاريخ', type: 'date', required: true },
       { key: 'items', label: 'الصنف', type: 'items' },

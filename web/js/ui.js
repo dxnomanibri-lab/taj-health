@@ -213,7 +213,11 @@
       const q = ref(p.modelValue || '');
       const open = ref(false);
       watch(() => p.modelValue, (v) => (q.value = v || ''));
-      const list = computed(() => U.sortBy(T.stock.products().filter((x) => U.textMatch(x.name, q.value)), 'name').slice(0, 40));
+      const list = computed(() => {
+        const k = T.barcode ? T.barcode.key(q.value) : '';
+        const byCode = k.length >= 4 && /^\d+$/.test(k);
+        return U.sortBy(T.stock.products().filter((x) => U.textMatch(x.name, q.value) || (byCode && x.barcode && T.barcode.key(x.barcode).includes(k))), 'name').slice(0, 40);
+      });
       const pick = (x) => { q.value = x.name; open.value = false; emit('pick', x); };
       const close = () => setTimeout(() => { open.value = false; if (q.value !== p.modelValue) emit('pick', { id: null, name: q.value, price: null }); }, 150);
       return { q, open, list, pick, close, U };

@@ -3,7 +3,7 @@
   'use strict';
   const T = window.T;
   const U = T.U;
-  const { ref, reactive, computed } = Vue;
+  const { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } = Vue;
   const C = T.components;
 
   C.SalesView = {
@@ -17,25 +17,37 @@
           <button :class="{active: tab==='days'}" @click="tab='days'">📅 الملخص اليومي</button>
         </div>
 
+        <ProductForm v-if="newProduct" :mod="prodMod" :rec="null" :preset="newProduct" @close="newProduct=null" @saved="onProductSaved"></ProductForm>
+
         <!-- ============ نقطة البيع ============ -->
         <div v-if="tab==='pos'" class="pos">
           <div>
             <div class="toolbar">
-              <span class="search grow"><input ref="searchInp" class="input" v-model="q" placeholder="ابحث عن منتج… (Enter لإضافة أول نتيجة)" @keydown.enter.prevent="addFirst"></span>
+              <span class="search grow"><input ref="searchInp" class="input scan-input" v-model="q" placeholder="امسح الباركود أو ابحث عن منتج…" @keydown.enter.prevent="addFirst" autocomplete="off"></span>
               <button class="btn" @click="addCustom">➕ صنف غير مسجل</button>
+            </div>
+            <div class="scan-bar">
+              <span class="scan-ready">جاهز للمسح</span>
+              <span class="muted small grow">وجّه قارئ الباركود على المنتج — يُضاف للفاتورة مباشرة (مسحه مرة ثانية يزيد الكمية)</span>
+              <button class="btn sm ghost" :title="sound ? 'إيقاف صوت المسح' : 'تشغيل صوت المسح'" @click="toggleSound">{{ sound ? '🔊' : '🔇' }}</button>
+            </div>
+            <div v-if="unknown" class="bc-banner warn">
+              <span class="grow">⚠️ الباركود <b class="num">{{ unknown }}</b> غير مسجل لأي منتج</span>
+              <button v-if="canAddProduct" class="btn sm primary" @click="addUnknown">➕ إضافة منتج بهذا الباركود</button>
+              <button class="btn sm ghost" @click="unknown=''">✕</button>
             </div>
             <div class="prod-grid">
               <button v-for="p in products" :key="p.id" class="prod" :class="{out: p.stock <= 0}" @click="addItem(p)">
                 <span class="n">{{ p.name }}</span>
                 <span class="row nowrap"><span class="p num grow">{{ U.fmtMoney(p.price) }}</span><span class="badge" :class="p.stock <= 0 ? 'bad' : p.stock <= low ? 'warn' : ''">{{ U.fmtNum(p.stock) }}</span></span>
               </button>
-              <div v-if="!products.length" class="empty grow">لا توجد منتجات مطابقة — أضف المنتجات من «قائمة المنتجات»</div>
+              <div v-if="!products.length" class="empty grow">لا توجد منتجات مطابقة — أضف المنتجات من «{{ prodMod ? prodMod.name : 'المنتجات' }}»</div>
             </div>
           </div>
           <div class="card cart">
             <div class="row"><h3 class="grow" style="margin:0">🧺 الفاتورة</h3><input type="date" class="input" style="width:auto" v-model="sale.date"></div>
             <div v-if="!sale.items.length" class="empty small">اختر المنتجات من القائمة<br>أو أدخل المبلغ مباشرة بالأسفل</div>
-            <div v-for="(it, i) in sale.items" :key="i" class="cart-item">
+            <div v-for="(it, i) in sale.items" :key="i" class="cart-item" :class="{flash: it.pid && it.pid === flashPid}">
               <div>
                 <input v-if="!it.pid" class="input" style="min-height:32px;padding:.2rem .5rem" v-model="it.name" placeholder="اسم الصنف">
                 <div v-else class="bold small">{{ it.name }}</div>
@@ -157,7 +169,9 @@
         return m;
       });
       const products = computed(() => {
-        const list = T.stock.products().filter((x) => U.textMatch(x.name, q.value));
+        const k = T.barcode.key(q.value);
+        const byCode = k.length >= 3 && /^\d+$/.test(k);
+        const list = T.stock.products().filter((x) => U.textMatch(x.name, q.value) || (byCode && x.barcode && T.barcode.key(x.barcode).includes(k)));
         return list.sort((a, b) => (popularity.value.get(b.id) || 0) - (popularity.value.get(a.id) || 0) || U.normAr(a.name).localeCompare(U.normAr(b.name), 'ar'));
       });
       const itemsTotal = computed(() => U.sum(sale.items, (it) => (U.toNum(it.qty) || 0) * (U.toNum(it.price) || 0)));
@@ -168,13 +182,76 @@
       const stepQty = (d) => { sale.qty = String(Math.max(0, count.value + d)); };
       const canSave = computed(() => total.value > 0 || sale.items.length > 0);
 
+      const flashPid = ref(null);
       const addItem = (prod) => {
         const ex = sale.items.find((x) => x.pid === prod.id);
-        if (ex) ex.qty = (ex.qty || 0) + 1;
+        if (ex) ex.qty = (U.toNum(ex.qty) || 0) + 1;
         else sale.items.push({ pid: prod.id, name: prod.name, qty: 1, price: prod.price || 0 });
-        if (prod.stock <= 0) T.toast('تنبيه: المخزون المسجل لهذا المنتج صفر', 'warn');
+        const left = prod.stock - (ex ? U.toNum(ex.qty) || 0 : 1);
+        if (left < 0) T.toast('تنبيه: المخزون المسجل لـ «' + prod.name + '» لا يكفي (' + U.fmtNum(prod.stock) + ')', 'warn');
+        flashPid.value = null;
+        nextTick(() => {
+          flashPid.value = prod.id;
+          setTimeout(() => { if (flashPid.value === prod.id) flashPid.value = null; }, 900);
+        });
       };
-      const addFirst = () => { if (products.value[0]) { addItem(products.value[0]); q.value = ''; } };
+
+      // ---------- قارئ الباركود ----------
+      const prodMod = computed(() => T.productsMod());
+      const canAddProduct = computed(() => !!prodMod.value && T.auth.can('add', prodMod.value));
+      const unknown = ref('');
+      const newProduct = ref(null);
+      const sound = ref(T.barcode.soundOn());
+      const toggleSound = () => { sound.value = !sound.value; localStorage.setItem('taj.scanSound', sound.value ? '1' : '0'); if (sound.value) T.barcode.beep(true); };
+      const byCode = (code) => {
+        const r = T.barcode.find(code);
+        return r ? T.stock.products().find((x) => x.id === r.id) : null;
+      };
+      const onScan = (code) => {
+        const prod = byCode(code);
+        if (prod) {
+          unknown.value = '';
+          addItem(prod);
+          T.barcode.beep(true);
+          return true;
+        }
+        unknown.value = code;
+        T.barcode.beep(false);
+        return false;
+      };
+      const addFirst = () => {
+        const v = T.barcode.clean(q.value);
+        if (/^[\x21-\x7e]{4,}$/.test(v) && /\d/.test(v)) {
+          if (byCode(v)) { onScan(v); q.value = ''; return; }
+          if (/^\d{6,}$/.test(v) && !products.value.length) { onScan(v); q.value = ''; return; }
+        }
+        if (products.value[0]) { addItem(products.value[0]); q.value = ''; }
+      };
+      const addUnknown = () => { newProduct.value = { barcode: unknown.value }; };
+      const onProductSaved = (id) => {
+        const prod = T.stock.products().find((x) => x.id === id);
+        if (prod) { addItem(prod); T.toast('تم حفظ المنتج وإضافته للفاتورة ✓'); }
+        unknown.value = '';
+        newProduct.value = null;
+        nextTick(() => searchInp.value && searchInp.value.focus());
+      };
+      const isField = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+      // الكتابة خارج الحقول في شاشة البيع تذهب لخانة البحث/المسح
+      const onType = (e) => {
+        if (tab.value !== 'pos' || e.ctrlKey || e.altKey || e.metaKey || !e.key || e.key.length !== 1) return;
+        if (isField(e.target) || document.querySelector('.overlay')) return;
+        if (/[0-9٠-٩۰-۹]/.test(e.key)) return; // الأرقام غالباً من قارئ الباركود (يلتقطه القارئ مباشرة)
+        if (searchInp.value) searchInp.value.focus();
+      };
+      let off = null;
+      const startScan = () => { if (!off) off = T.barcode.listen((c) => onScan(c)); };
+      const stopScan = () => { if (off) { off(); off = null; } };
+      watch(tab, (t) => (t === 'pos' ? startScan() : stopScan()));
+      onMounted(() => {
+        if (tab.value === 'pos') startScan();
+        window.addEventListener('keydown', onType);
+      });
+      onBeforeUnmount(() => { stopScan(); window.removeEventListener('keydown', onType); });
       const addCustom = () => sale.items.push({ pid: null, name: '', qty: 1, price: 0 });
       const reset = () => { Object.assign(sale, blank()); edit.value = null; };
       const save = () => {
@@ -246,7 +323,8 @@
         rows: dayRows.value.map((d) => [d.date, U.dayName(d.date), d.n || null, d.items || null].concat(payOptions.value.map((o) => d.by[o] || null)).concat([d.total || null])),
         totals: ['المجموع', '', U.sum(dayRows.value, (d) => d.n), U.sum(dayRows.value, (d) => d.items)].concat(payOptions.value.map((o) => U.sum(dayRows.value, (d) => d.by[o]))).concat([U.sum(dayRows.value, (d) => d.total)]),
       });
-      return { tab, q, lq, ym, today, sale, edit, last, low, payOptions, products, itemsTotal, itemsCount, count, stepQty, total, canSave, todayItems, listItems, addItem, addFirst, addCustom, reset, save, openEdit, removeSale, todayTotal, todayCount, listRows, listTotal, dayRows, best, bestMax, buildList, buildDays: buildDaysRaw, searchInp, U, T };
+      return { flashPid, prodMod, canAddProduct, unknown, newProduct, sound, toggleSound, addUnknown, onProductSaved,
+        tab, q, lq, ym, today, sale, edit, last, low, payOptions, products, itemsTotal, itemsCount, count, stepQty, total, canSave, todayItems, listItems, addItem, addFirst, addCustom, reset, save, openEdit, removeSale, todayTotal, todayCount, listRows, listTotal, dayRows, best, bestMax, buildList, buildDays: buildDaysRaw, searchInp, U, T };
     },
   };
 })();
